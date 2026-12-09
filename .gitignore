@@ -1,0 +1,10 @@
+.env
+*.db
+*.sqlite
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+dist/
+*.egg-info/
+journal_export*.csv

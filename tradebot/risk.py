@@ -1,0 +1,208 @@
+"""Hard risk limits from the rulebook, enforced in code.
+
+The RiskManager is the only thing that can turn a Signal into a sized OrderPlan.
+It does not care who suggested the trade (scanner, Claude, or Matthew): a rule
+break is a BLOCK.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+from .config import RiskConfig
+from .indicators import ET
+from .journal import Journal, parse_ts
+from .models import AssetClass, Decision, OrderPlan, Signal
+
+
+@dataclass
+class AccountState:
+    account: str
+    asset_class: AssetClass
+    equity: float
+    day_start_equity: float
+    week_start_equity: float
+    peak_equity: float
+    trades_today: int = 0
+    losses_today: int = 0
+    consecutive_losses: int = 0
+    last_loss_at: datetime | None = None
+    open_symbols: tuple = ()
+    killed_reason: str | None = None
+
+    @property
+    def day_pnl(self) -> float:
+        return self.equity - self.day_start_equity
+
+    @property
+    def week_pnl(self) -> float:
+        return self.equity - self.week_start_equity
+
+    @classmethod
+    def from_journal(
+        cls, journal: Journal, account: str, asset_class: AssetClass, base_equity: float, now: datetime
+    ) -> "AccountState":
+        """Rebuild today's state from the journal, so limits survive a restart."""
+        today = now.astimezone(ET).date()
+        week_start = today - timedelta(days=today.weekday())
+        equity = peak = base_equity
+        day_start = week_start_eq = None
+        trades_today = losses_today = streak = 0
+        last_loss = None
+        for t in journal.closed_trades(account):
+            closed = parse_ts(t["closed_at"]).astimezone(ET).date()
+            if week_start_eq is None and closed >= week_start:
+                week_start_eq = equity
+            if day_start is None and closed >= today:
+                day_start = equity
+            equity += t["pnl"] or 0.0
+            peak = max(peak, equity)
+            if (t["pnl"] or 0.0) <= 0:
+                streak += 1
+                last_loss = parse_ts(t["closed_at"])
+                if closed == today:
+                    losses_today += 1
+            else:
+                streak = 0
+        for t in journal.closed_trades(account) + journal.open_trades(account):
+            if parse_ts(t["opened_at"]).astimezone(ET).date() == today:
+                trades_today += 1
+        opens = tuple(t["symbol"] for t in journal.open_trades(account))
+        return cls(
+            account=account, asset_class=asset_class, equity=equity,
+            day_start_equity=day_start if day_start is not None else equity,
+            week_start_equity=week_start_eq if week_start_eq is not None else equity,
+            peak_equity=peak, trades_today=trades_today, losses_today=losses_today,
+            consecutive_losses=streak, last_loss_at=last_loss, open_symbols=opens,
+        )
+
+
+class RiskManager:
+    def __init__(self, cfg: RiskConfig | None = None):
+        self.cfg = cfg or RiskConfig()
+
+    # --- day-level gates ---------------------------------------------------
+    def account_blocks(self, s: AccountState, now: datetime) -> list[str]:
+        c = self.cfg
+        out = []
+        if s.killed_reason:
+            out.append(f"kill switch: {s.killed_reason}")
+        if s.trades_today >= c.max_trades_per_day:
+            out.append(f"{s.trades_today} trades today (max {c.max_trades_per_day})")
+        if s.losses_today >= c.max_losses_per_day:
+            out.append(f"{s.losses_today} losing trades today (max {c.max_losses_per_day})")
+        if s.day_pnl <= -c.daily_loss_limit * s.day_start_equity:
+            out.append(f"daily loss {s.day_pnl:.2f} hit the {c.daily_loss_limit:.1%} limit")
+        if s.week_pnl <= -c.weekly_loss_limit * s.week_start_equity:
+            out.append(f"weekly loss {s.week_pnl:.2f} hit the {c.weekly_loss_limit:.0%} limit")
+        if s.equity <= s.peak_equity * (1 - c.max_drawdown):
+            out.append(f"drawdown from peak beyond {c.max_drawdown:.0%}: review journal, restart at half size")
+        if len(s.open_symbols) >= c.max_open_positions:
+            out.append(f"{len(s.open_symbols)} positions open (max {c.max_open_positions})")
+        if (
+            s.consecutive_losses >= c.tilt_losses_in_row
+            and s.last_loss_at
+            and now - s.last_loss_at < timedelta(minutes=c.tilt_cooldown_minutes)
+        ):
+            mins = c.tilt_cooldown_minutes - (now - s.last_loss_at).total_seconds() / 60
+            out.append(f"tilt check: {s.consecutive_losses} losses in a row, {mins:.0f} min break left")
+        return out
+
+    def _time_blocks(self, sig: Signal, now: datetime) -> list[str]:
+        c = self.cfg
+        et = now.astimezone(ET)
+        hm = et.strftime("%H:%M")
+        if sig.asset_class is AssetClass.STOCK:
+            if et.weekday() >= 5:
+                return ["stock market closed (weekend)"]
+            if not (c.stock_entry_start_et <= hm <= c.stock_entry_end_et):
+                return [f"stock entries only {c.stock_entry_start_et}-{c.stock_entry_end_et} ET (now {hm})"]
+            if sig.exit_by_et and hm >= sig.exit_by_et:
+                return [f"{sig.setup} window ends {sig.exit_by_et} ET"]
+        elif c.crypto_window_et:
+            start, end = c.crypto_window_et
+            if not (start <= hm <= end):
+                return [f"outside crypto session window {start}-{end} ET"]
+        return []
+
+    # --- the check -----------------------------------------------------------
+    def evaluate(self, sig: Signal, s: AccountState, now: datetime | None = None) -> Decision:
+        c = self.cfg
+        now = now or datetime.now(timezone.utc)
+        blocks: list[str] = []
+
+        if sig.side != "BUY":
+            blocks.append("long-only in v0.1")
+        if sig.asset_class is not s.asset_class:
+            blocks.append(f"{sig.asset_class.value} signal sent to {s.account} account")
+        if sig.stop is None or sig.stop <= 0 or sig.stop >= sig.entry:
+            blocks.append("no valid stop below entry (stop comes before entry)")
+        elif (sig.entry - sig.stop) / sig.entry < c.min_stop_distance_pct:
+            blocks.append("stop is too close to entry to be real")
+        if 0 < sig.stop < sig.entry:
+            tol = 1e-6 * sig.entry
+            target = sig.target2 if sig.target2 is not None else sig.target1
+            if target < sig.entry + c.min_reward_risk * (sig.entry - sig.stop) - tol:
+                blocks.append(f"final target below {c.min_reward_risk:.0f}R")
+            else:
+                # Fees count: reward and risk measured after round-trip fees.
+                fee = 2 * self.fee_rate(sig.asset_class) * sig.entry
+                net_rr = (target - sig.entry - fee) / (sig.entry - sig.stop + fee)
+                if net_rr < c.min_reward_risk - 1e-6:
+                    blocks.append(
+                        f"after fees reward:risk is {net_rr:.2f} (need {c.min_reward_risk:.0f}); "
+                        f"stop too tight for {self.fee_rate(sig.asset_class):.2%}/side fees"
+                    )
+
+        if sig.asset_class is AssetClass.STOCK:
+            if not (c.stock_min_price <= sig.entry <= c.stock_max_price):
+                blocks.append(f"price {sig.entry} outside ${c.stock_min_price:.0f}-${c.stock_max_price:.0f} universe")
+        elif sig.symbol.upper() not in c.crypto_universe:
+            blocks.append(f"{sig.symbol} not in crypto universe {sorted(c.crypto_universe)}")
+        if sig.symbol.upper() in {x.upper() for x in s.open_symbols}:
+            blocks.append(f"already in {sig.symbol}")
+
+        blocks += self._time_blocks(sig, now)
+        blocks += self.account_blocks(s, now)
+        if blocks:
+            return Decision(False, blocks)
+
+        plan = self.size(sig, s.equity)
+        if plan.quantity <= 0:
+            return Decision(False, ["position size rounds to zero at this risk and cap"])
+        return Decision(True, [f"all {len(self.rule_names())} rules pass"] + plan.notes, plan)
+
+    def fee_rate(self, asset: AssetClass) -> float:
+        return self.cfg.crypto_fee_rate if asset is AssetClass.CRYPTO else self.cfg.stock_fee_rate
+
+    def size(self, sig: Signal, equity: float) -> OrderPlan:
+        """Size from the stop, then cap by max position size. Round down, never up."""
+        c = self.cfg
+        fee_rate = self.fee_rate(sig.asset_class)
+        budget = c.risk_per_trade * equity
+        dist = sig.entry - sig.stop
+        per_unit = dist + 2 * fee_rate * sig.entry  # round-trip fees count against risk
+        raw = budget / per_unit
+        cap = c.max_position_pct[sig.asset_class] * equity / sig.entry
+        qty = min(raw, cap)
+        notes = [f"risk budget ${budget:.2f} ({c.risk_per_trade:.1%})"]
+        if cap < raw:
+            notes.append(f"capped at {c.max_position_pct[sig.asset_class]:.0%} of account")
+        if sig.asset_class is AssetClass.STOCK:
+            qty = float(math.floor(qty))
+        else:
+            qty = math.floor(qty * 1e6) / 1e6
+        fees = 2 * fee_rate * sig.entry * qty
+        return OrderPlan(
+            signal=sig, quantity=qty, risk_dollars=round(dist * qty + fees, 2),
+            notional=round(qty * sig.entry, 2), est_fees=round(fees, 2), notes=notes,
+        )
+
+    @staticmethod
+    def rule_names() -> list[str]:
+        return [
+            "long only", "stop below entry", "2R minimum", "2R after fees", "universe", "no duplicate symbol",
+            "session time", "kill switch", "trades/day", "losses/day", "daily loss", "weekly loss",
+            "drawdown", "max open positions", "tilt cooldown",
+        ]
