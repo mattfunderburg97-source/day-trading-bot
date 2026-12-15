@@ -1,0 +1,202 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trading bot overnight report</title>
+<meta name="claude:search" content="Overnight progress report for a paper-trading bot. Shows an equity chart comparing a trend-following portfolio with buy and hold, out-of-sample backtest results on Bitcoin, Ethereum and SPY, bugs found and fixed, and a to-do list. Includes a copyable checkpoint summary to paste into a chat.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#1a0f1f;--panel:#24162b;--ink:#fff;--mute:#c9b8d4;--line:#3a2742;--rose:#ff8fa3;--dusk:#8f7aa8;--grey:#7d7088}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1240px;margin:0 auto;padding:28px 20px 60px}
+h1{font:300 clamp(32px,5vw,52px)/1.05 "Inter Tight",Inter,sans-serif;margin:8px 0 14px;max-width:22ch}
+h2{font:500 24px/1.2 "Inter Tight",Inter,sans-serif;margin:44px 0 14px}
+p{max-width:70ch;margin:0 0 12px}.mute{color:var(--mute)}.small{font-size:13px}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:24px;align-items:start}
+@media(max-width:860px){.hero{grid-template-columns:minmax(0,1fr)}}
+.chart{position:relative;background:var(--panel);border-radius:14px;padding:14px}
+svg{display:block;width:100%;height:340px}
+.figs{display:grid;gap:12px}
+.fig{background:var(--panel);border-radius:14px;padding:14px 16px}
+.fig b{display:block;font:300 34px/1.1 "Inter Tight",sans-serif}.fig b.r{color:var(--rose)}
+.fig span{color:var(--mute);font-size:14px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}th{color:var(--mute);font-weight:500;font-size:13px}
+td.n,th.n{text-align:right}.scroll{overflow-x:auto}
+.win{color:var(--rose);font-weight:600}
+ol{padding-left:22px;max-width:80ch}li{margin:0 0 10px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:24px}
+.card{background:var(--panel);border-radius:14px;padding:18px 20px}.card h3{margin:0 0 10px;font-size:17px}
+.card ul{margin:0;padding-left:18px}.card li{margin-bottom:8px}
+button{font:600 15px Inter,sans-serif;background:var(--rose);color:#1a0f1f;border:0;border-radius:10px;padding:12px 18px;min-height:44px;cursor:pointer}
+button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+pre{background:#120a16;border-radius:12px;padding:16px;overflow-x:auto;white-space:pre-wrap;font:13px/1.5 ui-monospace,Menlo,monospace;color:#eadff0;max-height:420px}
+code{overflow-wrap:anywhere}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px}}
+</style></head><body><div class="wrap">
+<p class="mute small">Trading bot · checkpoint 1 · 14 Dec 2026 · paper trading only</p>
+<h1>Trend-following cut the worst loss from 36% to 11%. The extra return isn't proven yet.</h1>
+<p class="mute">Backtest on real daily prices, May 2023 → Dec 2026. Settings were tuned only on earlier years, but I picked the crypto strategy type after seeing these results, which flatters the trend bot. Portfolio: 40% crypto (BTC/ETH), 60% SPY. Growth of $1.</p>
+<div class="hero">
+  <div class="chart"><svg id="eq" role="img" aria-label="Growth of $1 for three portfolios"></svg></div>
+  <div class="figs">
+    <div class="fig"><b class="r">1.18</b><span>Sharpe, trend bot (buy &amp; hold 0.60)</span></div>
+    <div class="fig"><b class="r">11%</b><span>Worst drop, trend bot (buy &amp; hold 36%)</span></div>
+    <div class="fig"><b>0.42</b><span>Sharpe with untuned textbook settings: worse than holding</span></div>
+    <div class="fig"><b>67</b><span>Automated tests passing; 4 real bugs found and fixed tonight</span></div>
+  </div>
+</div>
+
+<h2>Each market, tested on unseen data</h2>
+<div class="scroll"><table>
+<tr><th>Market</th><th>Best strategy (tuned on older data)</th><th class="n">Yearly return</th><th class="n">Sharpe</th><th class="n">Worst drop</th><th class="n">Buy &amp; hold</th></tr>
+<tr><td>Bitcoin</td><td class="win">EMA trend, volatility-scaled</td><td class="n">+18.9%</td><td class="n">0.89</td><td class="n">19%</td><td class="n">+17.0% · 0.57 · 65%</td></tr>
+<tr><td>Ethereum</td><td class="win">Moving-average cross 10/50</td><td class="n">+19.5%</td><td class="n">0.63</td><td class="n">47%</td><td class="n">−6.0% · 0.22 · 73%</td></tr>
+<tr><td>SPY</td><td class="win">Above 100-day average</td><td class="n">+10.0%</td><td class="n">0.90</td><td class="n">13%</td><td class="n">+12.3% · 0.75 · 22%</td></tr>
+<tr><td>Apple</td><td>Nothing beat holding it</td><td class="n">—</td><td class="n">—</td><td class="n">—</td><td class="n">+16.9% · 0.70 · 33%</td></tr>
+</table></div>
+<p class="small mute">RSI(2) dip-buying lost to fees in crypto. Fees matter: the Bitcoin strategy earns +21% a year at 0.10% per trade but +12.6% at 1.20%. Right now all three strategies hold cash, because BTC, ETH and SPY are all below their trend lines.</p>
+
+<h2>Built and fixed overnight</h2>
+<div class="cols">
+<div class="card"><h3>New</h3><ul>
+<li>Backtester and research on 9–12 years of real prices</li>
+<li>Same strategy code runs in backtests and live; checked against 2 years of real BTC trades</li>
+<li>Remembers positions and risk halts through restarts and crashes</li>
+<li>Market holidays and 1pm early closes</li>
+<li>Bad-price filter, frozen-feed detection, phone alerts</li>
+<li>Real price feeds: Coinbase (crypto) and FMP (stocks)</li>
+</ul></div>
+<div class="card"><h3>Bugs caught by the new tests</h3><ul>
+<li>TradingView orders could fill on a stale price while the feed was frozen</li>
+<li>A dead data source slowed every loop; added automatic back-off</li>
+<li>Live bot would have made ~330 needless trades where the backtest made ~25</li>
+<li>Stock decisions never fired on half-day sessions</li>
+</ul></div>
+</div>
+
+<h2>Your to-do list</h2>
+<ol>
+<li><b>Create a private GitHub repo</b> and connect it, so I can save the code and you can copy it to your laptop. The build machine is temporary.</li>
+<li><b>Open a free Alpaca paper account.</b> Real market data with realistic paper fills: the best step before real money.</li>
+<li><b>Apply for Webull API access:</b> Webull → avatar → Developer Console → API Keys → Apply for API Service.</li>
+<li><b>Allow data sites</b> in this Claude Code environment's network settings (list in the copyable summary).</li>
+<li><b>Get your FMP API key</b> and the <b>ntfy</b> phone app for alerts.</li>
+<li><b>Tell me your laptop's OS</b> (Windows or Mac) for the start-on-boot setup.</li>
+<li><b>Decide:</b> crypto exchange, money per strategy, and whether the 3% daily / 15% total loss stops suit you.</li>
+</ol>
+
+<h2>Copyable summary for Claude</h2>
+<p class="mute">Paste this into any Claude chat to get a second opinion or to pick up where we left off.</p>
+<p><button id="copy" type="button">Copy summary</button> <span id="msg" class="small mute" role="status"></span></p>
+<pre id="handoff"># Trading bot: checkpoint 1 (overnight build, 2026-12-14)
+
+_Paste this whole file into a Claude conversation to get suggestions or to continue the work._
+
+## Project in one paragraph
+A Python 24/7 trading bot for crypto, stocks, options and futures, to run on a personal laptop. It trades
+**paper only** right now. It logs every order, fill, equity snapshot and event to SQLite and serves a local
+dashboard. It takes TradingView webhook alerts. Strategies run identically in the backtester and the live
+engine. Broker accounts: Webull, TradingView, FMP (data); crypto venue not chosen yet.
+Code: `trading-bot/` (git, 67 tests passing; not pushed anywhere yet).
+
+## What exists
+| Area | Status |
+|---|---|
+| Engine loop (60s), crash-proof ticks, auto-restart supervisor | ✅ tested |
+| Paper broker: slippage, fees, option ×100, futures margin, shorts only for futures, limit/stop orders | ✅ tested |
+| Risk: order/position size caps, max positions, 3% daily-loss halt, 15% drawdown halt (survives restart) | ✅ tested |
+| Market hours incl. NYSE holidays + 1pm early closes; CME futures hours | ✅ tested |
+| State persistence (cash, positions, risk, strategy history), atomic writes, corrupt-file recovery | ✅ tested |
+| Data guard: bad prints, unconfirmed &gt;20% spikes, frozen feeds; feed circuit breaker | ✅ tested |
+| TradingView webhook: secret, rate limit, duplicate-id suppression, symbol whitelist | ✅ tested |
+| Phone alerts (ntfy.sh or Discord) on halts, errors, data problems | ✅ tested with mocks |
+| Live price feeds: Coinbase public (crypto), FMP (stocks) | ⚠️ code + mocked tests; real hosts unreachable from build machine |
+| Backtester + 7-signal library, out-of-sample research on real data | ✅ see research/RESEARCH.md |
+| Live broker adapters (Webull, Coinbase) | ❌ stubs that refuse to start |
+| Options chains/expiry, futures rolls | ❌ not started (options/futures only on simulated prices) |
+
+## Bugs found and fixed tonight
+1. **Webhook orders could fill on stale or bad prices.** Strategies were blocked during a frozen feed, but
+   TradingView orders used the last known price. Now every order needs a price validated in the current tick.
+2. **Dead data source stalled every loop** (5s timeout × each symbol). Added a back-off circuit breaker.
+3. **Live sizing didn&#x27;t match the backtester.** Fixed-dollar targets caused about 330 needless rebalancing
+   trades over 2 years where the backtester made about 25. Live now compounds per sleeve and trades only when
+   the target weight changes. A parity test against 2 years of real BTC passes.
+4. **Strategies would never decide on 1pm early-close days.** The decision time is now relative to each day&#x27;s close.
+5. Earlier: a risk limit blocked all futures (1 MES is about $35k notional); simulated prices moved while
+   markets were closed, creating fake weekend gaps.
+
+## Research headline (details in research/RESEARCH.md)
+- Out of sample (May 2023 to Dec 2026), a trend portfolio (40% BTC/ETH, 60% SPY): Sharpe **1.18 vs 0.60**,
+  max drawdown **11% vs 36%**, CAGR 15.5% vs 13.7%. But an untuned textbook version earned *less* than
+  buy-and-hold (Sharpe 0.42). **Drawdown reduction is robust; extra return is not proven.**
+- Crypto trend-following broadly works; RSI(2) fails in crypto after fees; nothing beat holding AAPL.
+- Fees: BTC strategy CAGR falls from 21% at 0.10% per side to 12.6% at 1.20%. Use maker/limit orders and a low-fee venue.
+- Right now all researched sleeves are in **cash** (BTC, ETH and SPY are all below trend).
+
+## Tasks for the owner (to unblock the next steps)
+1. **Create a private GitHub repo** (for example `trading-bot`) and connect it to Claude Code so the code can be pushed
+   and cloned onto the laptop. _Highest priority: the build machine is temporary._
+2. **Allow these network hosts** in the Claude Code cloud environment settings, so real feeds can be tested from
+   the build machine: `api.exchange.coinbase.com`, `financialmodelingprep.com`, `paper-api.alpaca.markets`,
+   `data.alpaca.markets`, `api.webull.com`.
+3. **Open a free Alpaca paper account** (email only) and add its API key in the environment&#x27;s secrets. This gives
+   realistic paper fills on real market data for stocks, options and crypto: the best next step before real money.
+4. **Webull API:** in Webull → avatar → Developer Console → API Keys → *Apply for API Service*. Check which
+   asset classes your US account gets. The sandbox is approved quickly. Don&#x27;t paste keys in chat; add them as secrets.
+5. **FMP API key** (FMP dashboard) into `.env` as `FMP_API_KEY` so the laptop gets real stock quotes.
+6. **Phone alerts:** install the *ntfy* app, subscribe to a long random topic, and put `https://ntfy.sh/&lt;topic&gt;` in `.env` as `NOTIFY_URL`.
+7. **Laptop:** tell me the OS (Windows/macOS) so I can write the exact start-on-boot setup. Turn off sleep when plugged in.
+8. **TradingView:** webhooks need a paid plan plus a tunnel (Cloudflare Tunnel or ngrok). Decide whether TradingView alerts
+   are a signal source you want, or whether the bot&#x27;s own strategies are enough.
+9. **Decisions:** (a) crypto venue: for automated trading the bot needs an exchange account with API keys. Keep long-term
+   holdings in cold storage and only a trading float on the exchange. (b) How much capital per sleeve.
+   (c) Comfort with the 3% daily / 15% total loss stops.
+
+## Next tasks for Claude (proposed order)
+1. Alpaca paper adapter (real data + realistic paper fills), then run the bot live-paper for 2–4 weeks.
+2. Maker/limit order execution for target-weight sleeves (fees are the biggest drag found).
+3. Daily summary alert + dashboard tab showing research vs live-paper performance side by side.
+4. Webull adapter against Webull&#x27;s sandbox once API access is approved.
+5. Options: real chains, expiry handling, defined-risk only (for example covered calls, spreads); futures roll logic.
+6. More research: RSI(2) on SPY only, volatility targeting on the portfolio level, walk-forward re-tuning.
+
+## Questions to ask Claude when pasting this
+- &quot;Given these results, what would you change before trading real money?&quot;
+- &quot;Which next task gives the most value for the least risk?&quot;
+- &quot;Review the risk limits in config.yaml for a $X account.&quot;
+</pre>
+<p class="small mute">Backtests use past data and simulated fills. Nothing here is investment advice or a promise of future results.</p>
+</div>
+<script>
+{
+const S=[{"name": "Buy & hold", "dates": ["2023-05-16", "2023-05-21", "2023-05-26", "2023-05-31", "2023-06-05", "2023-06-10", "2023-06-15", "2023-06-20", "2023-06-25", "2023-06-30", "2023-07-05", "2023-07-10", "2023-07-15", "2023-07-20", "2023-07-25", "2023-07-30", "2023-08-04", "2023-08-09", "2023-08-14", "2023-08-19", "2023-08-24", "2023-08-29", "2023-09-03", "2023-09-08", "2023-09-13", "2023-09-18", "2023-09-23", "2023-09-28", "2023-10-03", "2023-10-08", "2023-10-13", "2023-10-18", "2023-10-23", "2023-10-28", "2023-11-02", "2023-11-07", "2023-11-12", "2023-11-17", "2023-11-22", "2023-11-27", "2023-12-02", "2023-12-07", "2023-12-12", "2023-12-17", "2023-12-22", "2023-12-27", "2024-01-01", "2024-01-06", "2024-01-11", "2024-01-16", "2024-01-21", "2024-01-26", "2024-01-31", "2024-02-05", "2024-02-10", "2024-02-15", "2024-02-20", "2024-02-25", "2024-03-01", "2024-03-06", "2024-03-11", "2024-03-16", "2024-03-21", "2024-03-26", "2024-03-31", "2024-04-05", "2024-04-10", "2024-04-15", "2024-04-20", "2024-04-25", "2024-04-30", "2024-05-05", "2024-05-10", "2024-05-15", "2024-05-20", "2024-05-25", "2024-05-30", "2024-06-04", "2024-06-09", "2024-06-14", "2024-06-19", "2024-06-24", "2024-06-29", "2024-07-04", "2024-07-09", "2024-07-14", "2024-07-19", "2024-07-24", "2024-07-29", "2024-08-03", "2024-08-08", "2024-08-13", "2024-08-18", "2024-08-23", "2024-08-28", "2024-09-02", "2024-09-07", "2024-09-12", "2024-09-17", "2024-09-22", "2024-09-27", "2024-10-02", "2024-10-07", "2024-10-12", "2024-10-17", "2024-10-22", "2024-10-27", "2024-11-01", "2024-11-06", "2024-11-11", "2024-11-16", "2024-11-21", "2024-11-26", "2024-12-01", "2024-12-06", "2024-12-11", "2024-12-16", "2024-12-21", "2024-12-26", "2024-12-31", "2025-01-05", "2025-01-10", "2025-01-15", "2025-01-20", "2025-01-25", "2025-01-30", "2025-02-04", "2025-02-09", "2025-02-14", "2025-02-19", "2025-02-24", "2025-03-01", "2025-03-06", "2025-03-11", "2025-03-16", "2025-03-21", "2025-03-26", "2025-03-31", "2025-04-05", "2025-04-10", "2025-04-15", "2025-04-20", "2025-04-25", "2025-04-30", "2025-05-05", "2025-05-10", "2025-05-15", "2025-05-20", "2025-05-25", "2025-05-30", "2025-06-04", "2025-06-09", "2025-06-14", "2025-06-19", "2025-06-24", "2025-06-29", "2025-07-04", "2025-07-09", "2025-07-14", "2025-07-19", "2025-07-24", "2025-07-29", "2025-08-03", "2025-08-08", "2025-08-13", "2025-08-18", "2025-08-23", "2025-08-28", "2025-09-02", "2025-09-07", "2025-09-12", "2025-09-17", "2025-09-22", "2025-09-27", "2025-10-02", "2025-10-07", "2025-10-12", "2025-10-17", "2025-10-22", "2025-10-27", "2025-11-01", "2025-11-06", "2025-11-11", "2025-11-16", "2025-11-21", "2025-11-26", "2025-12-01", "2025-12-06", "2025-12-11", "2025-12-16", "2025-12-21", "2025-12-26", "2025-12-31", "2026-01-05", "2026-01-10", "2026-01-15", "2026-01-20", "2026-01-25", "2026-01-30", "2026-02-04", "2026-02-09", "2026-02-14", "2026-02-19", "2026-02-24", "2026-03-01", "2026-03-06", "2026-03-11", "2026-03-16", "2026-03-21", "2026-03-26", "2026-03-31", "2026-04-05", "2026-04-10", "2026-04-15", "2026-04-20", "2026-04-25", "2026-04-30", "2026-05-05", "2026-05-10", "2026-05-15", "2026-05-20", "2026-05-25", "2026-05-30", "2026-06-04", "2026-06-09", "2026-06-14", "2026-06-19", "2026-06-24", "2026-06-29", "2026-07-04", "2026-07-09", "2026-07-14", "2026-07-19", "2026-07-24", "2026-07-29", "2026-08-03", "2026-08-08", "2026-08-13", "2026-08-18", "2026-08-23", "2026-08-28", "2026-09-02", "2026-09-07", "2026-09-12", "2026-09-17", "2026-09-22", "2026-09-27", "2026-10-02", "2026-10-07", "2026-10-12", "2026-10-17", "2026-10-22", "2026-10-27", "2026-11-01", "2026-11-06", "2026-11-11", "2026-11-16", "2026-11-21", "2026-11-26", "2026-12-01", "2026-12-06", "2026-12-11"], "eq": [1.0, 1.003, 1.0073, 1.0128, 1.0085, 1.007, 1.0139, 1.0425, 1.0643, 1.0826, 1.0801, 1.0712, 1.09, 1.0862, 1.0829, 1.0859, 1.0659, 1.0709, 1.0721, 1.0117, 1.0118, 1.0487, 1.0285, 1.0198, 1.0206, 1.0258, 1.0003, 1.0073, 1.0006, 1.0134, 0.9995, 1.0096, 1.0525, 1.0467, 1.0852, 1.1069, 1.1421, 1.1444, 1.1676, 1.1615, 1.1998, 1.2474, 1.2259, 1.2346, 1.2749, 1.2811, 1.2818, 1.2571, 1.3279, 1.2987, 1.2838, 1.2725, 1.2728, 1.2897, 1.3622, 1.4295, 1.445, 1.468, 1.5894, 1.6542, 1.7272, 1.6173, 1.6341, 1.6728, 1.6949, 1.6272, 1.6661, 1.5505, 1.5539, 1.5624, 1.516, 1.5685, 1.5339, 1.6008, 1.7081, 1.7009, 1.6836, 1.7153, 1.7055, 1.667, 1.6763, 1.6131, 1.6224, 1.5704, 1.5851, 1.6313, 1.6868, 1.6468, 1.6604, 1.5526, 1.533, 1.5439, 1.5362, 1.606, 1.5374, 1.5471, 1.4469, 1.5137, 1.5335, 1.5938, 1.6274, 1.5493, 1.5656, 1.5963, 1.6456, 1.6486, 1.6337, 1.6337, 1.7322, 1.9115, 1.8796, 1.9735, 1.9319, 2.0162, 2.0756, 2.0662, 2.1179, 1.9613, 1.9643, 1.9244, 2.0033, 1.9191, 2.0004, 2.0009, 2.0396, 2.0275, 1.9152, 1.8926, 1.9243, 1.9214, 1.8382, 1.7609, 1.7561, 1.649, 1.6527, 1.6765, 1.7094, 1.6428, 1.5672, 1.536, 1.5928, 1.5874, 1.7155, 1.7183, 1.7386, 1.8976, 1.9251, 1.9489, 1.9473, 1.9235, 1.947, 2.0014, 1.9454, 1.9391, 1.9588, 1.993, 2.0069, 2.0575, 2.1485, 2.2016, 2.2279, 2.235, 2.155, 2.2524, 2.394, 2.2919, 2.3386, 2.2944, 2.2515, 2.2587, 2.3553, 2.3474, 2.2914, 2.2415, 2.3842, 2.3857, 2.2828, 2.2012, 2.2117, 2.3201, 2.2585, 2.1153, 2.1583, 2.0412, 1.9188, 2.0183, 1.9634, 2.0199, 2.0709, 1.9908, 2.0065, 2.0029, 1.9963, 2.0802, 2.0485, 2.1098, 1.9924, 1.9838, 1.9577, 1.806, 1.792, 1.7693, 1.7377, 1.7102, 1.7302, 1.7312, 1.7606, 1.8169, 1.7155, 1.7063, 1.7151, 1.7298, 1.8099, 1.8669, 1.8827, 1.9043, 1.8947, 1.9476, 1.9792, 1.9423, 1.9233, 1.9265, 1.9072, 1.8074, 1.7472, 1.7934, 1.7857, 1.7371, 1.7418, 1.7875, 1.7948, 1.8244, 1.807, 1.7948, 1.7844, 1.8185, 1.859, 1.8517, 1.8486, 2.0018, 2.0059, 1.9899, 2.0215, 2.003, 1.985, 2.1104, 2.0874, 2.0829, 2.075, 2.051, 2.0209, 2.0204, 2.0204, 1.9725, 1.9188, 1.923, 1.8004, 1.674, 1.7186, 1.7433, 1.6038, 1.5752], "cagr": 0.13671608274943292, "sharpe": 0.6003398884751909, "dd": 0.3573234899775233}, {"name": "Trend bot", "dates": ["2023-05-16", "2023-05-21", "2023-05-26", "2023-05-31", "2023-06-05", "2023-06-10", "2023-06-15", "2023-06-20", "2023-06-25", "2023-06-30", "2023-07-05", "2023-07-10", "2023-07-15", "2023-07-20", "2023-07-25", "2023-07-30", "2023-08-04", "2023-08-09", "2023-08-14", "2023-08-19", "2023-08-24", "2023-08-29", "2023-09-03", "2023-09-08", "2023-09-13", "2023-09-18", "2023-09-23", "2023-09-28", "2023-10-03", "2023-10-08", "2023-10-13", "2023-10-18", "2023-10-23", "2023-10-28", "2023-11-02", "2023-11-07", "2023-11-12", "2023-11-17", "2023-11-22", "2023-11-27", "2023-12-02", "2023-12-07", "2023-12-12", "2023-12-17", "2023-12-22", "2023-12-27", "2024-01-01", "2024-01-06", "2024-01-11", "2024-01-16", "2024-01-21", "2024-01-26", "2024-01-31", "2024-02-05", "2024-02-10", "2024-02-15", "2024-02-20", "2024-02-25", "2024-03-01", "2024-03-06", "2024-03-11", "2024-03-16", "2024-03-21", "2024-03-26", "2024-03-31", "2024-04-05", "2024-04-10", "2024-04-15", "2024-04-20", "2024-04-25", "2024-04-30", "2024-05-05", "2024-05-10", "2024-05-15", "2024-05-20", "2024-05-25", "2024-05-30", "2024-06-04", "2024-06-09", "2024-06-14", "2024-06-19", "2024-06-24", "2024-06-29", "2024-07-04", "2024-07-09", "2024-07-14", "2024-07-19", "2024-07-24", "2024-07-29", "2024-08-03", "2024-08-08", "2024-08-13", "2024-08-18", "2024-08-23", "2024-08-28", "2024-09-02", "2024-09-07", "2024-09-12", "2024-09-17", "2024-09-22", "2024-09-27", "2024-10-02", "2024-10-07", "2024-10-12", "2024-10-17", "2024-10-22", "2024-10-27", "2024-11-01", "2024-11-06", "2024-11-11", "2024-11-16", "2024-11-21", "2024-11-26", "2024-12-01", "2024-12-06", "2024-12-11", "2024-12-16", "2024-12-21", "2024-12-26", "2024-12-31", "2025-01-05", "2025-01-10", "2025-01-15", "2025-01-20", "2025-01-25", "2025-01-30", "2025-02-04", "2025-02-09", "2025-02-14", "2025-02-19", "2025-02-24", "2025-03-01", "2025-03-06", "2025-03-11", "2025-03-16", "2025-03-21", "2025-03-26", "2025-03-31", "2025-04-05", "2025-04-10", "2025-04-15", "2025-04-20", "2025-04-25", "2025-04-30", "2025-05-05", "2025-05-10", "2025-05-15", "2025-05-20", "2025-05-25", "2025-05-30", "2025-06-04", "2025-06-09", "2025-06-14", "2025-06-19", "2025-06-24", "2025-06-29", "2025-07-04", "2025-07-09", "2025-07-14", "2025-07-19", "2025-07-24", "2025-07-29", "2025-08-03", "2025-08-08", "2025-08-13", "2025-08-18", "2025-08-23", "2025-08-28", "2025-09-02", "2025-09-07", "2025-09-12", "2025-09-17", "2025-09-22", "2025-09-27", "2025-10-02", "2025-10-07", "2025-10-12", "2025-10-17", "2025-10-22", "2025-10-27", "2025-11-01", "2025-11-06", "2025-11-11", "2025-11-16", "2025-11-21", "2025-11-26", "2025-12-01", "2025-12-06", "2025-12-11", "2025-12-16", "2025-12-21", "2025-12-26", "2025-12-31", "2026-01-05", "2026-01-10", "2026-01-15", "2026-01-20", "2026-01-25", "2026-01-30", "2026-02-04", "2026-02-09", "2026-02-14", "2026-02-19", "2026-02-24", "2026-03-01", "2026-03-06", "2026-03-11", "2026-03-16", "2026-03-21", "2026-03-26", "2026-03-31", "2026-04-05", "2026-04-10", "2026-04-15", "2026-04-20", "2026-04-25", "2026-04-30", "2026-05-05", "2026-05-10", "2026-05-15", "2026-05-20", "2026-05-25", "2026-05-30", "2026-06-04", "2026-06-09", "2026-06-14", "2026-06-19", "2026-06-24", "2026-06-29", "2026-07-04", "2026-07-09", "2026-07-14", "2026-07-19", "2026-07-24", "2026-07-29", "2026-08-03", "2026-08-08", "2026-08-13", "2026-08-18", "2026-08-23", "2026-08-28", "2026-09-02", "2026-09-07", "2026-09-12", "2026-09-17", "2026-09-22", "2026-09-27", "2026-10-02", "2026-10-07", "2026-10-12", "2026-10-17", "2026-10-22", "2026-10-27", "2026-11-01", "2026-11-06", "2026-11-11", "2026-11-16", "2026-11-21", "2026-11-26", "2026-12-01", "2026-12-06", "2026-12-11"], "eq": [1.0, 1.0075, 1.0103, 1.0087, 1.0193, 1.0216, 1.0381, 1.0326, 1.0271, 1.0424, 1.0411, 1.034, 1.0494, 1.0505, 1.0529, 1.0551, 1.0395, 1.0382, 1.0414, 1.0238, 1.0244, 1.0423, 1.0452, 1.037, 1.0384, 1.0365, 1.0198, 1.0198, 1.0198, 1.0199, 1.0182, 1.0181, 1.033, 1.0363, 1.041, 1.0464, 1.0665, 1.0733, 1.0921, 1.0872, 1.1163, 1.1507, 1.1332, 1.1426, 1.1737, 1.1792, 1.1761, 1.1551, 1.2035, 1.1863, 1.1825, 1.1703, 1.1646, 1.1792, 1.2062, 1.2379, 1.246, 1.2675, 1.3539, 1.4012, 1.4548, 1.3734, 1.3911, 1.4092, 1.4249, 1.3769, 1.3951, 1.3354, 1.3217, 1.3331, 1.3277, 1.3423, 1.3545, 1.3675, 1.3706, 1.3668, 1.3538, 1.3675, 1.3689, 1.3654, 1.3767, 1.3639, 1.3668, 1.3727, 1.3784, 1.3845, 1.3685, 1.3522, 1.3578, 1.3307, 1.3095, 1.3266, 1.3441, 1.3552, 1.3494, 1.357, 1.3238, 1.3505, 1.3561, 1.3661, 1.3732, 1.3604, 1.3601, 1.3763, 1.3828, 1.383, 1.3782, 1.3687, 1.4128, 1.4715, 1.4564, 1.5104, 1.4911, 1.5375, 1.5762, 1.5679, 1.5958, 1.496, 1.5067, 1.4808, 1.5024, 1.4667, 1.4898, 1.4939, 1.5133, 1.5063, 1.4898, 1.4868, 1.4996, 1.5043, 1.4817, 1.4646, 1.4406, 1.4406, 1.4406, 1.4406, 1.4406, 1.4406, 1.4406, 1.4406, 1.4406, 1.4406, 1.4411, 1.4401, 1.4399, 1.4606, 1.4669, 1.4795, 1.4668, 1.4643, 1.4784, 1.4958, 1.4738, 1.4725, 1.4823, 1.4963, 1.5099, 1.5197, 1.5452, 1.5755, 1.5942, 1.6003, 1.5475, 1.6115, 1.6897, 1.6403, 1.675, 1.6577, 1.6313, 1.6394, 1.6854, 1.6785, 1.6591, 1.6377, 1.6705, 1.6659, 1.6106, 1.6147, 1.6196, 1.6473, 1.64, 1.6231, 1.6409, 1.6254, 1.6072, 1.6363, 1.6371, 1.6447, 1.6496, 1.6351, 1.6404, 1.6541, 1.6423, 1.6504, 1.6594, 1.6561, 1.6296, 1.646, 1.6499, 1.6417, 1.6527, 1.6355, 1.6393, 1.6434, 1.6415, 1.6207, 1.6118, 1.6118, 1.6118, 1.6118, 1.6118, 1.6118, 1.6088, 1.6371, 1.6496, 1.6593, 1.6621, 1.6791, 1.7019, 1.6943, 1.6923, 1.6971, 1.7105, 1.7114, 1.6838, 1.6903, 1.6998, 1.6812, 1.6919, 1.6971, 1.7067, 1.7068, 1.695, 1.689, 1.676, 1.7149, 1.7364, 1.7427, 1.7284, 1.7341, 1.7354, 1.7213, 1.7477, 1.7348, 1.7191, 1.7965, 1.7803, 1.7753, 1.7708, 1.7537, 1.7294, 1.7283, 1.7316, 1.7074, 1.6682, 1.6682, 1.6753, 1.6753, 1.6753, 1.6753, 1.6753, 1.6753], "cagr": 0.1550023698835985, "sharpe": 1.1793575435140338, "dd": 0.10573953495253752}, {"name": "Textbook trend", "dates": ["2023-05-16", "2023-05-21", "2023-05-26", "2023-05-31", "2023-06-05", "2023-06-10", "2023-06-15", "2023-06-20", "2023-06-25", "2023-06-30", "2023-07-05", "2023-07-10", "2023-07-15", "2023-07-20", "2023-07-25", "2023-07-30", "2023-08-04", "2023-08-09", "2023-08-14", "2023-08-19", "2023-08-24", "2023-08-29", "2023-09-03", "2023-09-08", "2023-09-13", "2023-09-18", "2023-09-23", "2023-09-28", "2023-10-03", "2023-10-08", "2023-10-13", "2023-10-18", "2023-10-23", "2023-10-28", "2023-11-02", "2023-11-07", "2023-11-12", "2023-11-17", "2023-11-22", "2023-11-27", "2023-12-02", "2023-12-07", "2023-12-12", "2023-12-17", "2023-12-22", "2023-12-27", "2024-01-01", "2024-01-06", "2024-01-11", "2024-01-16", "2024-01-21", "2024-01-26", "2024-01-31", "2024-02-05", "2024-02-10", "2024-02-15", "2024-02-20", "2024-02-25", "2024-03-01", "2024-03-06", "2024-03-11", "2024-03-16", "2024-03-21", "2024-03-26", "2024-03-31", "2024-04-05", "2024-04-10", "2024-04-15", "2024-04-20", "2024-04-25", "2024-04-30", "2024-05-05", "2024-05-10", "2024-05-15", "2024-05-20", "2024-05-25", "2024-05-30", "2024-06-04", "2024-06-09", "2024-06-14", "2024-06-19", "2024-06-24", "2024-06-29", "2024-07-04", "2024-07-09", "2024-07-14", "2024-07-19", "2024-07-24", "2024-07-29", "2024-08-03", "2024-08-08", "2024-08-13", "2024-08-18", "2024-08-23", "2024-08-28", "2024-09-02", "2024-09-07", "2024-09-12", "2024-09-17", "2024-09-22", "2024-09-27", "2024-10-02", "2024-10-07", "2024-10-12", "2024-10-17", "2024-10-22", "2024-10-27", "2024-11-01", "2024-11-06", "2024-11-11", "2024-11-16", "2024-11-21", "2024-11-26", "2024-12-01", "2024-12-06", "2024-12-11", "2024-12-16", "2024-12-21", "2024-12-26", "2024-12-31", "2025-01-05", "2025-01-10", "2025-01-15", "2025-01-20", "2025-01-25", "2025-01-30", "2025-02-04", "2025-02-09", "2025-02-14", "2025-02-19", "2025-02-24", "2025-03-01", "2025-03-06", "2025-03-11", "2025-03-16", "2025-03-21", "2025-03-26", "2025-03-31", "2025-04-05", "2025-04-10", "2025-04-15", "2025-04-20", "2025-04-25", "2025-04-30", "2025-05-05", "2025-05-10", "2025-05-15", "2025-05-20", "2025-05-25", "2025-05-30", "2025-06-04", "2025-06-09", "2025-06-14", "2025-06-19", "2025-06-24", "2025-06-29", "2025-07-04", "2025-07-09", "2025-07-14", "2025-07-19", "2025-07-24", "2025-07-29", "2025-08-03", "2025-08-08", "2025-08-13", "2025-08-18", "2025-08-23", "2025-08-28", "2025-09-02", "2025-09-07", "2025-09-12", "2025-09-17", "2025-09-22", "2025-09-27", "2025-10-02", "2025-10-07", "2025-10-12", "2025-10-17", "2025-10-22", "2025-10-27", "2025-11-01", "2025-11-06", "2025-11-11", "2025-11-16", "2025-11-21", "2025-11-26", "2025-12-01", "2025-12-06", "2025-12-11", "2025-12-16", "2025-12-21", "2025-12-26", "2025-12-31", "2026-01-05", "2026-01-10", "2026-01-15", "2026-01-20", "2026-01-25", "2026-01-30", "2026-02-04", "2026-02-09", "2026-02-14", "2026-02-19", "2026-02-24", "2026-03-01", "2026-03-06", "2026-03-11", "2026-03-16", "2026-03-21", "2026-03-26", "2026-03-31", "2026-04-05", "2026-04-10", "2026-04-15", "2026-04-20", "2026-04-25", "2026-04-30", "2026-05-05", "2026-05-10", "2026-05-15", "2026-05-20", "2026-05-25", "2026-05-30", "2026-06-04", "2026-06-09", "2026-06-14", "2026-06-19", "2026-06-24", "2026-06-29", "2026-07-04", "2026-07-09", "2026-07-14", "2026-07-19", "2026-07-24", "2026-07-29", "2026-08-03", "2026-08-08", "2026-08-13", "2026-08-18", "2026-08-23", "2026-08-28", "2026-09-02", "2026-09-07", "2026-09-12", "2026-09-17", "2026-09-22", "2026-09-27", "2026-10-02", "2026-10-07", "2026-10-12", "2026-10-17", "2026-10-22", "2026-10-27", "2026-11-01", "2026-11-06", "2026-11-11", "2026-11-16", "2026-11-21", "2026-11-26", "2026-12-01", "2026-12-06", "2026-12-11"], "eq": [1.0, 1.003, 1.0073, 1.0128, 1.0085, 1.007, 1.0139, 1.0425, 1.0643, 1.0826, 1.0801, 1.0712, 1.09, 1.0862, 1.0829, 1.0859, 1.0659, 1.0709, 1.0721, 1.0117, 1.0118, 1.0487, 1.027, 1.0183, 1.0185, 1.0166, 0.9972, 0.9944, 0.9843, 0.9959, 0.9988, 0.9969, 0.9826, 0.9764, 0.9838, 0.9952, 1.0096, 1.0217, 1.0433, 1.0382, 1.0696, 1.1066, 1.091, 1.0998, 1.1326, 1.1387, 1.1385, 1.1166, 1.1759, 1.1534, 1.1435, 1.1349, 1.1338, 1.1498, 1.2086, 1.2622, 1.2739, 1.2957, 1.3909, 1.4419, 1.4991, 1.412, 1.4284, 1.457, 1.4755, 1.4203, 1.45, 1.3563, 1.3562, 1.3654, 1.3289, 1.3724, 1.3477, 1.4017, 1.4878, 1.4832, 1.4679, 1.4941, 1.4877, 1.4598, 1.4695, 1.4191, 1.4267, 1.3874, 1.3999, 1.4374, 1.4775, 1.4434, 1.4546, 1.3662, 1.3487, 1.3586, 1.3763, 1.3876, 1.382, 1.3898, 1.3561, 1.3832, 1.3889, 1.3989, 1.4036, 1.3998, 1.3983, 1.4153, 1.4193, 1.4207, 1.4145, 1.3995, 1.4577, 1.531, 1.521, 1.5694, 1.5486, 1.5767, 1.6096, 1.6044, 1.6364, 1.5329, 1.5399, 1.5068, 1.5585, 1.5009, 1.5582, 1.5619, 1.5917, 1.5829, 1.5123, 1.4979, 1.5221, 1.5219, 1.4619, 1.4124, 1.3992, 1.3462, 1.3446, 1.3517, 1.3554, 1.3322, 1.3367, 1.3146, 1.3146, 1.3146, 1.3146, 1.3146, 1.3146, 1.3146, 1.3239, 1.3271, 1.2979, 1.2953, 1.3067, 1.3303, 1.3105, 1.3085, 1.3287, 1.3473, 1.3659, 1.3903, 1.4342, 1.4655, 1.4832, 1.4878, 1.4395, 1.499, 1.5752, 1.5239, 1.5507, 1.5308, 1.5037, 1.5116, 1.5661, 1.5626, 1.5404, 1.5127, 1.5866, 1.5868, 1.5264, 1.4945, 1.5014, 1.5654, 1.5331, 1.455, 1.4843, 1.4207, 1.3824, 1.4262, 1.4243, 1.4318, 1.4366, 1.4224, 1.4276, 1.441, 1.4294, 1.4374, 1.4462, 1.4437, 1.4234, 1.4395, 1.4433, 1.4353, 1.446, 1.4292, 1.4329, 1.4369, 1.435, 1.4162, 1.4217, 1.4116, 1.3857, 1.3985, 1.3985, 1.3985, 1.4042, 1.4319, 1.4437, 1.4508, 1.4572, 1.4641, 1.4828, 1.4849, 1.4877, 1.4936, 1.5083, 1.5091, 1.482, 1.4884, 1.4977, 1.4794, 1.4899, 1.495, 1.5044, 1.5046, 1.493, 1.4871, 1.4743, 1.5125, 1.5336, 1.5399, 1.5257, 1.5234, 1.5283, 1.5166, 1.5303, 1.5189, 1.5074, 1.5853, 1.5711, 1.5675, 1.5662, 1.5523, 1.5275, 1.5275, 1.5301, 1.496, 1.4556, 1.469, 1.3896, 1.3246, 1.3267, 1.3256, 1.2536, 1.2489], "cagr": 0.06403875820439153, "sharpe": 0.4213539307856875, "dd": 0.2367808205425258}];
+const C={"Buy & hold":"#7d7088","Trend bot":"#ff8fa3","Textbook trend":"#8f7aa8"};
+const svg=document.getElementById('eq');
+function draw(){
+  const W=svg.clientWidth,H=svg.clientHeight,pl=44,pr=128,pt=14,pb=26;
+  const all=S.flatMap(s=>s.eq),lo=Math.min(...all),hi=Math.max(...all);
+  const x=(i,n)=>pl+i*(W-pl-pr)/(n-1),y=v=>pt+(hi-v)*(H-pt-pb)/(hi-lo);
+  let g='';
+  for(let t=Math.ceil(lo*5)/5;t<=hi;t+=(hi-lo>1.5?0.4:0.2)){
+    g+=`<line x1="${pl}" x2="${W-pr}" y1="${y(t)}" y2="${y(t)}" stroke="#3a2742"/><text x="${pl-8}" y="${y(t)+4}" fill="#c9b8d4" font-size="12" text-anchor="end">$${t.toFixed(2)}</text>`;}
+  const ends=[];
+  for(const s of S){
+    const n=s.eq.length,d=s.eq.map((v,i)=>(i?'L':'M')+x(i,n).toFixed(1)+','+y(v).toFixed(1)).join('');
+    g+=`<path d="${d}" fill="none" stroke="${C[s.name]}" stroke-width="${s.name==='Trend bot'?2.6:1.6}"/>`;
+    ends.push({s,yy:y(s.eq[n-1])});
+  }
+  ends.sort((a,b)=>a.yy-b.yy);for(let i=1;i<ends.length;i++)if(ends[i].yy-ends[i-1].yy<30)ends[i].yy=ends[i-1].yy+30;
+  for(const e of ends)g+=`<text x="${W-pr+8}" y="${e.yy}" fill="${C[e.s.name]}" font-size="13" font-weight="600">${e.s.name}</text><text x="${W-pr+8}" y="${e.yy+15}" fill="#c9b8d4" font-size="12">$${e.s.eq[e.s.eq.length-1].toFixed(2)} · DD ${Math.round(e.s.dd*100)}%</text>`;
+  const d=S[0].dates;g+=`<text x="${pl}" y="${H-6}" fill="#c9b8d4" font-size="12">${d[0]}</text><text x="${W-pr}" y="${H-6}" fill="#c9b8d4" font-size="12" text-anchor="end">${d[d.length-1]}</text>`;
+  svg.innerHTML=g;
+}
+const ro=new ResizeObserver(draw);ro.observe(svg);
+document.getElementById('copy').addEventListener('click',async()=>{
+  const m=document.getElementById('msg');
+  try{await navigator.clipboard.writeText(document.getElementById('handoff').textContent);m.textContent='Copied.';}
+  catch(e){const r=document.createRange();r.selectNodeContents(document.getElementById('handoff'));const sel=getSelection();sel.removeAllRanges();sel.addRange(r);m.textContent='Selected: press Ctrl+C / Cmd+C.';}
+});
+}
+</script></body></html>

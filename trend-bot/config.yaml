@@ -1,0 +1,64 @@
+# Trading bot configuration. Secrets do NOT go here: put them in a .env file (see .env.example).
+
+mode: paper            # paper only for now. Live adapters refuse to start until they are built.
+broker: paper          # paper | webull | coinbase (live ones are stubs)
+starting_cash: 100000
+slippage_bps: 5        # 0.05% worse than the quoted price on market orders
+loop_interval_seconds: 60
+journal_path: data/journal.db
+heartbeat_path: data/heartbeat.json
+state_path: data/state.json      # cash/positions/risk state survive restarts
+
+# Which asset classes may be sold short in paper trading.
+allow_short: [future]
+
+risk:
+  max_order_notional: 65000   # first SPY allocation is ~$60k; 1 MES contract is ~$35k notional
+  max_position_notional: 65000
+  max_open_positions: 10
+  max_daily_loss_pct: 0.03    # stop opening new trades after a 3% down day
+  max_drawdown_pct: 0.15      # full stop at 15% below peak equity, needs manual reset
+
+data_guard:
+  max_jump: 0.20              # a >20% one-tick move must be confirmed by 3 ticks before it is trusted
+  confirm_ticks: 3
+  max_stale_seconds: 600      # price frozen for 10 min while market open -> stop trading that symbol
+
+# source: sim (made-up prices) | coinbase (real crypto prices, no key) | fmp (real quotes, needs FMP_API_KEY)
+# multiplier: dollars per 1.0 price move per contract/unit.
+# start_price is only used by the simulator (real closes as of 2026-12-11/13).
+instruments:
+  - {symbol: BTC-USD,  asset_class: crypto, qty_step: 0.0001, start_price: 47580, qty: 0.05, source: coinbase}
+  - {symbol: ETH-USD,  asset_class: crypto, qty_step: 0.001,  start_price: 1469,  qty: 1.5,  source: coinbase}
+  - {symbol: SPY,      asset_class: stock,  start_price: 705,  qty: 20, source: sim}     # -> fmp once key is set
+  - {symbol: AAPL,     asset_class: stock,  start_price: 339,  qty: 40, source: sim}
+  - {symbol: SPY-C620, asset_class: option, multiplier: 100, start_price: 8.5, qty: 5, source: sim}
+  - {symbol: MES,      asset_class: future, multiplier: 5, margin_per_contract: 2500, start_price: 7070, qty: 1, source: sim}
+
+# Strategy sleeves. The target_weight ones are the configurations that held up out-of-sample in
+# research/RESEARCH.md. allocation = dollars that sleeve may use.
+strategies:
+  - name: crypto_trend_btc
+    type: target_weight
+    symbols: [BTC-USD]
+    params: {signal: ema_trend_volnorm, signal_params: {fast: 10, slow: 50}, allocation: 20000}
+  - name: crypto_trend_eth
+    type: target_weight
+    symbols: [ETH-USD]
+    params: {signal: ema_trend_volnorm, signal_params: {fast: 20, slow: 100}, allocation: 20000}
+  - name: spy_trend
+    type: target_weight
+    symbols: [SPY]
+    params: {signal: trend_sma, signal_params: {n: 100}, allocation: 60000}
+  # Demo only: exercises option/futures plumbing on simulated prices. Not a researched edge.
+  - name: demo_sma_cross
+    type: sma_cross
+    symbols: [SPY-C620, MES]
+    params: {fast: 20, slow: 60, stop_loss_pct: 0.03}
+
+webhook:
+  enabled: true
+  host: 127.0.0.1      # local only. Expose through a tunnel, never by opening a router port.
+  port: 8787
+  max_per_minute: 30
+  # secret comes from the environment variable WEBHOOK_SECRET
