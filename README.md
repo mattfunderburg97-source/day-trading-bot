@@ -21,7 +21,7 @@ git clone <this repo> && cd day-trading-bot
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev,stocks]"         # add ,webull and/or ,coinbase when you set those up
 cp .env.example .env                   # then edit .env on your machine only
-pytest                                 # 129 tests, all offline
+pytest                                 # 136 tests, all offline
 ```
 
 Python 3.10+. The core has no dependencies; extras pull in yfinance (stock bars), the Webull SDK, and the Coinbase SDK.
@@ -114,7 +114,19 @@ The adapter refuses any host except `paper-api.alpaca.markets`. Stock entries al
 
 Every alert goes through the full rulebook risk check (stop, 2R after fees, limits, session). Duplicates by `id` are ignored, and requests are rate-limited.
 
-**Dashboard:** while `tradebot daemon` runs, open `http://localhost:8787`. It shows the trend accounts' value against buy-and-hold, each market's position and trend line, every account's limits, trades and the decision log, refreshed every 15 seconds. The red kill switch asks for your `WEBHOOK_SECRET` and stops all four accounts for the day.
+**Dashboard:** while `tradebot daemon` runs, open `http://localhost:8787` (refreshes every 15 seconds). Tabs:
+
+- **Overview**: trend accounts' value vs buy-and-hold, worst drops, anything that needs attention (blocked accounts, Alpaca mismatches, recent problems), markets at a glance, latest activity.
+- **Markets**: each market's last 120 daily closes with its 100-day average, position, entry and disaster stop, target weight, last decision.
+- **Accounts**: every account's limits, plus the **Alpaca paper check** (status, cash, buying power, positions, bot-vs-Alpaca position match, and whether Alpaca's market calendar agrees with the bot's holiday rules). Runs every 5 minutes when the Alpaca keys are set.
+- **Trades**, **Log** (filter by trades / decisions / problems / controls, and search).
+- **Controls**: **Pause** (no new trades or alerts until you resume, survives a restart; stops are still watched), **Resume**, **Check Alpaca now**, **Kill switch** (stops all four accounts for the day). Each asks for your `WEBHOOK_SECRET` and a confirmation.
+
+**Keyboard shortcuts** (on by default, toggle in Controls): `1`–`6` tabs, `P` pause, `R` resume, `K` kill, `C` check Alpaca, `V` voice, `/` search log, `?` list. Every control still asks to confirm.
+
+**Voice commands** (off by default, toggle in Controls or press `V`; Chrome or Edge on the bot's computer, the browser asks once for the microphone): "bot status" (reads the summary out loud), "show markets / trades / log / accounts / controls", "pause trading", "resume trading", "kill switch", "check alpaca", then "confirm" or "cancel"; "stop listening". Voice cannot place trades: buy/sell words are refused. Speech recognition in Chrome is processed by Google's servers; leave it off if you do not want that.
+
+With Alpaca keys set, the daemon also takes stock prices from Alpaca's market data (`data.alpaca.markets`, IEX feed) instead of yfinance.
 
 **Phone alerts:** set `NOTIFY_URL` to `https://ntfy.sh/<random-topic>` (install the ntfy app and subscribe) or a Discord webhook URL.
 
@@ -135,8 +147,9 @@ tradebot/
                     swing trades (scale_in / reduce), alert hook, drawdown resume
   trend.py          Setup D sleeves: signal -> target weight -> trades through the gateway
   daemon.py         the 24/7 loop (trend decisions, stop watch, webhook queue, heartbeat)
-  webhook.py        HTTP: TradingView webhook, dashboard page + /api/state, kill button, /health
+  webhook.py        HTTP: TradingView webhook, dashboard page + /api/state, /api/command (pause/resume/kill/sync), /health
   dashboard.py      dashboard data rebuilt from the journal; static/dashboard.html is the page
+  alpaca.py         Alpaca paper: read-only client, stock market data, account/position/calendar check
   replay.py         history replay through the real trend code
   market_hours.py   NYSE holidays and early closes, computed by rule
   guards.py         bad-tick / spike filter;  notify.py  phone alerts (ntfy / Discord)
@@ -148,7 +161,7 @@ tradebot/
 data/history/       daily prices for research and to seed the trend sleeves (BTC, ETH, SPY, AAPL)
 docs/research/      RESEARCH.md (method, results, caveats) and results.md
 deploy/             run_forever.py (restart on crash), tradebot.service (Linux)
-tests/              129 tests, all offline
+tests/              136 tests, all offline
 ```
 
 ## Known limits of v0.1 (read before trusting it)
@@ -159,7 +172,7 @@ tests/              129 tests, all offline
 - **No news calendar** yet, so the "no entries 5 minutes around CPI/FOMC" rule is on you.
 - **Fees matter a lot on crypto.** At Coinbase's intro 0.50%/side, a 2R move on a 0.3% stop loses money after fees. The fee-adjusted 2R rule blocks those trades, so on 5-minute crypto charts most VWAP pullbacks will be skips. That is the rule working, not a bug. Lower fee tiers or wider-stop setups (like C) are where crypto trades can pass.
 
-- **Setup D's history is short.** The out-of-sample test covers May 2023 – Dec 2026 with 10–30 trades per market, and the crypto rule family was picked after seeing results. Forward paper trading is the real test. Stock prices for the SPY decision come from yfinance (delayed ~15 min).
+- **Setup D's history is short.** The out-of-sample test covers May 2023 – Dec 2026 with 10–30 trades per market, and the crypto rule family was picked after seeing results. Forward paper trading is the real test. Stock prices for the SPY decision come from Alpaca when its keys are set, otherwise yfinance (delayed ~15 min).
 
 ## Roadmap
 

@@ -83,7 +83,7 @@ def snapshot(day_gateways: dict, runners: list[TrendRunner], closes: dict[str, l
                 "sleeve_equity": _f(r.sleeve_equity(sl, px)) if px else None,
                 "waiting_after_stop": r.waiting_after_stop(sym),
                 "last_decision": last,
-                "spark": [_f(x, 4) for x in c[-120:]],
+                "spark": [_f(x, 4) for x in c[-220:]],
             })
     j = gws[0].journal if gws else None
     trades = []

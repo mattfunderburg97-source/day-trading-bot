@@ -4,28 +4,45 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tradebot dashboard</title>
-<meta name="claude:search" content="A trading bot control panel. It shows the value of the paper trend accounts against buy-and-hold on a line chart, each market's position and trend line, account limits, trades and the decision log, with a kill switch. Looks like a steel control room panel with one red alarm control.">
+<meta name="claude:search" content="A trading bot control panel with tabs: overview with account value against buy-and-hold, market charts with the 100-day average, accounts and the Alpaca paper broker check, trades, the decision log, and controls for pause, resume, kill switch, keyboard shortcuts and voice commands. Steel control-room panel with one red alarm control.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:light dark;
 --bg:light-dark(#ffffff,#16191c);--panel:light-dark(#d5dbe0,#22272b);--ink:light-dark(#0b0d0e,#eef1f3);
 --mute:light-dark(#4b545b,#a3adb5);--line:light-dark(#b9c2c9,#343b41);--alarm:#e8251a;--ok:light-dark(#0b7a2a,#3ccf6a);
+--warn:light-dark(#8a5a00,#f0b429);--warnbg:light-dark(#fff3d6,#3a2f12);
 --s1:light-dark(#257de0,#338ced);--s2:light-dark(#f47230,#e76624);--grid:light-dark(#e3e8ec,#2a3035)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
-h1,h2,.big{font-family:"Inter Tight",Inter,system-ui,sans-serif;font-weight:600;line-height:1.05;margin:0}
-h1{font-size:20px}h2{font-size:clamp(22px,3vw,28px);margin-bottom:14px}
-.band{padding-block:clamp(20px,3vw,40px);padding-inline:max(4vw,16px)}
+h1,h2,h3,.big{font-family:"Inter Tight",Inter,system-ui,sans-serif;font-weight:600;line-height:1.1;margin:0}
+h1{font-size:20px}h2{font-size:clamp(22px,3vw,28px);margin-bottom:14px}h3{font-size:20px}
+.band{padding-block:clamp(18px,3vw,36px);padding-inline:max(4vw,16px)}
 .wrap{max-width:1240px;margin:0 auto}
 header{background:var(--ink);color:var(--bg);padding-block:12px}
-header .wrap{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center}
+header .wrap{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
 header p{margin:0;font-size:14px;opacity:.85;flex:1 1 280px}
-button{font:600 15px Inter,system-ui,sans-serif;min-height:44px;padding:0 18px;border-radius:6px;border:0;cursor:pointer}
-button:focus-visible,input:focus-visible{outline:3px solid var(--s1);outline-offset:2px}
-#kill{background:var(--alarm);color:#fff}
+.pill{font:600 13px Inter,sans-serif;padding:4px 10px;border-radius:99px;background:var(--ok);color:#fff;white-space:nowrap}
+.pill.paused{background:#f0b429;color:#000}.pill.off{background:var(--mute)}
+button{font:600 15px Inter,system-ui,sans-serif;min-height:44px;padding:0 18px;border-radius:6px;border:0;cursor:pointer;background:var(--panel);color:var(--ink)}
+button:focus-visible,input:focus-visible,select:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--s1);outline-offset:2px}
+button:disabled{opacity:.5;cursor:not-allowed}
+.alarm{background:var(--alarm);color:#fff}
+.primary{background:var(--s1);color:#fff}
+#mic{background:transparent;color:var(--bg);border:1px solid color-mix(in srgb,var(--bg) 40%,transparent);display:none}
+#mic.on{display:inline-block}#mic.listening{background:var(--alarm);border-color:var(--alarm);color:#fff}
+#banner{background:var(--warnbg);color:var(--ink);border-bottom:2px solid var(--warn);display:none}
+#banner .wrap{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between}
+#banner p{margin:0}
+nav{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding-inline:max(4vw,16px)}
+nav .wrap{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none}
+nav button{flex:0 0 auto;background:transparent;border-radius:0;border-bottom:3px solid transparent;padding:0 14px;color:var(--mute);white-space:nowrap}
+nav button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--s1)}
+nav kbd{font:500 11px Inter,sans-serif;color:var(--mute);border:1px solid var(--line);border-radius:4px;padding:0 4px;margin-left:6px}
+@media(max-width:600px){nav kbd{display:none}}
+[role=tabpanel][hidden]{display:none}
 .top{background:var(--panel)}
 .grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:clamp(16px,3vw,40px);align-items:stretch}
 @media(max-width:820px){.grid{grid-template-columns:minmax(0,1fr)}}
@@ -42,40 +59,58 @@ svg{display:block;width:100%}
 #tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;padding:6px 9px;border-radius:6px;white-space:nowrap;display:none}
 #tip strong{font-size:14px}
 .note{font-size:13px;color:var(--mute);margin:8px 0 0}
-.strips{display:grid;gap:10px}
-.strip{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1.6fr) minmax(0,1.6fr) minmax(0,1fr);gap:8px 18px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:12px 16px}
-@media(max-width:820px){.strip{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
-.strip h3{margin:0;font:600 20px "Inter Tight",Inter,sans-serif}
-.strip small{display:block;color:var(--mute);font-size:13px}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(16px,3vw,40px)}
+@media(max-width:900px){.cols{grid-template-columns:minmax(0,1fr)}}
+.card{border:1px solid var(--line);border-radius:8px;padding:14px 16px}
+.card small,.sub{display:block;color:var(--mute);font-size:13px}
 .state{font-weight:600}
-.state.hold{color:var(--ok)}.state.cash{color:var(--mute)}.state.wait{color:var(--alarm)}
+.state.hold,.ok{color:var(--ok)}.state.cash{color:var(--mute)}.state.wait,.no{color:var(--alarm)}
+.mini{display:grid;gap:8px}
+.mini .row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:baseline;border-bottom:1px solid var(--line);padding-bottom:8px}
+.mkts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:14px}
+.mkt header{all:unset;display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap}
+.mkt dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0 0}
+.mkt dt{color:var(--mute);font-size:12px}.mkt dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
 .meter{height:8px;border-radius:4px;background:var(--grid);position:relative;margin-top:6px}
 .meter span{position:absolute;inset:0 auto 0 0;border-radius:4px;background:var(--s1)}
 .accts{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
-.acct{border:1px solid var(--line);border-radius:8px;padding:12px 16px}
 .acct b{font:600 22px "Inter Tight",Inter,sans-serif;display:block}
 .acct .st{font-weight:600;font-size:14px}
-.acct .st.ok{color:var(--ok)}.acct .st.no{color:var(--alarm)}
-.acct small{display:block;color:var(--mute);font-size:13px}
-.two{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:clamp(16px,3vw,40px)}
-@media(max-width:900px){.two{grid-template-columns:minmax(0,1fr)}}
 .scroll{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-size:14px}
 th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
 th{color:var(--mute);font-weight:500}
 td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 .pos{color:var(--ok)}.neg{color:var(--alarm)}
-.log{list-style:none;margin:0;padding:0;font-size:14px;max-height:520px;overflow:auto}
+.log{list-style:none;margin:0;padding:0;font-size:14px}
 .log li{padding:8px 0;border-bottom:1px solid var(--line)}
 .log time{color:var(--mute);font-size:13px;display:block}
-dialog{border:0;border-radius:10px;padding:22px;max-width:440px;background:var(--bg);color:var(--ink);box-shadow:0 10px 40px #0006}
+.log li.w{border-left:3px solid var(--warn);padding-left:10px}
+.filters{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;align-items:center}
+.filters button{min-height:36px;padding:0 12px;font-size:14px}
+.filters button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+input[type=search],input[type=password],input[type=text]{font:16px Inter,sans-serif;min-height:40px;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+.attn{display:grid;gap:8px;margin-bottom:16px}
+.attn p{margin:0;padding:10px 14px;border-radius:6px;background:var(--warnbg);border-left:4px solid var(--warn)}
+.ctl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px}
+.ctl .card{display:grid;gap:10px;align-content:start}
+.ctl .btns{display:flex;flex-wrap:wrap;gap:8px}
+.switch{display:flex;gap:10px;align-items:center;font-weight:600;cursor:pointer}
+.switch input{width:22px;height:22px;accent-color:var(--s1)}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:14px;margin:0}
+.keys dt kbd,.phr kbd{font:600 12px Inter,sans-serif;border:1px solid var(--line);border-radius:4px;padding:1px 6px;background:var(--panel)}
+.keys dd{margin:0;color:var(--mute)}
+.phr{margin:0;padding-left:18px;font-size:14px}.phr li{margin:3px 0}
+#heard{font-size:14px;min-height:1.5em}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:8px;font-size:14px;max-width:min(92vw,520px);display:none;z-index:20}
+dialog{border:0;border-radius:10px;padding:22px;max-width:460px;width:calc(100% - 32px);background:var(--bg);color:var(--ink);box-shadow:0 10px 40px #0006}
 dialog::backdrop{background:#0008}
 dialog h2{font-size:24px}
 dialog .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
-dialog input{font:16px Inter,sans-serif;width:100%;min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
-.ghost{background:var(--panel);color:var(--ink)}
+dialog input[type=password]{width:100%}
 details{font-size:14px;color:var(--mute)}
 details code{font-size:13px}
+.empty{color:var(--mute)}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -84,86 +119,228 @@ details code{font-size:13px}
 <body>
 <header class="band"><div class="wrap">
   <h1>tradebot</h1>
+  <span class="pill" id="pill">…</span>
   <p id="mode">Loading…</p>
-  <button id="kill" type="button">Kill switch</button>
+  <button id="mic" type="button" title="Voice commands (V)">Voice on</button>
+  <button id="kill" type="button" class="alarm">Kill switch</button>
 </div></header>
+<div id="banner" class="band" style="padding-block:10px" role="status"><div class="wrap">
+  <p><strong>Paused.</strong> <span id="bannerText"></span> No new trades start. Stops are still watched.</p>
+  <button type="button" id="bannerResume" class="primary">Resume trading</button>
+</div></div>
 
-<section class="band top"><div class="wrap grid">
-  <div class="read">
-    <p style="color:var(--mute)">Trend accounts, paper</p>
-    <div class="big" id="val">–</div>
-    <p class="chg" id="chg"></p>
-    <p id="vs" style="color:var(--mute)"></p>
-    <div class="kv">
-      <div><b id="dd">–</b><span>worst drop from a high (bot)</span></div>
-      <div><b id="bdd">–</b><span>worst drop, buy and hold</span></div>
-      <div><b id="ntr">–</b><span>trades</span></div>
-      <div><b id="hold">–</b><span>markets held now</span></div>
+<nav aria-label="Sections"><div class="wrap" role="tablist" id="tabs">
+  <button role="tab" id="t-overview" aria-controls="overview">Overview<kbd>1</kbd></button>
+  <button role="tab" id="t-markets" aria-controls="markets">Markets<kbd>2</kbd></button>
+  <button role="tab" id="t-accounts" aria-controls="accounts">Accounts<kbd>3</kbd></button>
+  <button role="tab" id="t-trades" aria-controls="trades">Trades<kbd>4</kbd></button>
+  <button role="tab" id="t-log" aria-controls="log">Log<kbd>5</kbd></button>
+  <button role="tab" id="t-controls" aria-controls="controls">Controls<kbd>6</kbd></button>
+</div></nav>
+
+<main>
+<section role="tabpanel" id="overview" aria-labelledby="t-overview">
+  <div class="band top"><div class="wrap grid">
+    <div class="read">
+      <p style="color:var(--mute)">Trend accounts, paper</p>
+      <div class="big" id="val">–</div>
+      <p class="chg" id="chg"></p>
+      <p id="vs" style="color:var(--mute)"></p>
+      <div class="kv">
+        <div><b id="dd">–</b><span>worst drop from a high (bot)</span></div>
+        <div><b id="bdd">–</b><span>worst drop, buy and hold</span></div>
+        <div><b id="ntr">–</b><span>trades</span></div>
+        <div><b id="hold">–</b><span>markets held now</span></div>
+      </div>
     </div>
-  </div>
-  <div class="chart" id="chartbox">
-    <p class="legend"><span><i style="background:var(--s1)"></i>Bot (trend accounts)</span><span><i style="background:var(--s2)"></i>Buy and hold, same 40/60 split</span></p>
-    <svg id="eq" height="320" role="img" aria-label="Account value over time, bot versus buy and hold"></svg>
-    <div id="tip"></div>
-  </div>
-</div></section>
+    <div class="chart" id="chartbox">
+      <p class="legend"><span><i style="background:var(--s1)"></i>Bot (trend accounts)</span><span><i style="background:var(--s2)"></i>Buy and hold, same 40/60 split</span></p>
+      <svg id="eq" height="320" role="img" aria-label="Account value over time, bot versus buy and hold"></svg>
+      <div id="tip"></div>
+    </div>
+  </div></div>
+  <div class="band"><div class="wrap">
+    <div class="attn" id="attn"></div>
+    <div class="cols">
+      <div><h2>Markets now</h2><div class="mini" id="miniMkts"></div></div>
+      <div><h2>Latest activity</h2><ul class="log" id="miniLog"></ul></div>
+    </div>
+  </div></div>
+</section>
 
-<section class="band"><div class="wrap">
-  <h2 id="sleeveTitle">Markets</h2>
-  <div class="strips" id="sleeves"></div>
-</div></section>
+<section role="tabpanel" id="markets" aria-labelledby="t-markets" hidden><div class="band"><div class="wrap">
+  <h2 id="mktTitle">Markets</h2>
+  <p class="legend"><span><i style="background:var(--s1)"></i>Daily close</span><span><i style="background:var(--s2)"></i>100-day average</span><span><i style="background:var(--alarm)"></i>Disaster stop, when holding</span></p>
+  <div class="mkts" id="mkts"></div>
+</div></div></section>
 
-<section class="band" style="padding-top:0"><div class="wrap">
+<section role="tabpanel" id="accounts" aria-labelledby="t-accounts" hidden><div class="band"><div class="wrap">
   <h2>Accounts and limits</h2>
   <div class="accts" id="accts"></div>
-</div></section>
+  <h2 style="margin-top:32px">Alpaca paper account</h2>
+  <div id="broker"></div>
+</div></div></section>
 
-<section class="band" style="padding-top:0"><div class="wrap two">
-  <div>
-    <h2>Trades</h2>
-    <div class="scroll"><table class="stack" id="trades"><thead><tr><th>#</th><th>Market</th><th>Opened</th><th>Closed</th><th class="n">Entry</th><th class="n">Exit</th><th class="n">P&amp;L</th></tr></thead><tbody></tbody></table></div>
-    <button id="more" type="button" class="ghost" style="margin-top:12px" hidden>Show all trades</button>
-  </div>
-  <div>
-    <h2>Decision log</h2>
-    <ul class="log" id="log"></ul>
-  </div>
-</div></section>
+<section role="tabpanel" id="trades" aria-labelledby="t-trades" hidden><div class="band"><div class="wrap">
+  <h2 id="tradesTitle">Trades</h2>
+  <div class="scroll"><table class="stack" id="tradeTable"><thead><tr><th>#</th><th>Account</th><th>Market</th><th>Opened</th><th>Closed</th><th class="n">Qty</th><th class="n">Entry</th><th class="n">Exit</th><th class="n">P&amp;L</th></tr></thead><tbody></tbody></table></div>
+  <button id="more" type="button" style="margin-top:12px" hidden>Show all trades</button>
+</div></div></section>
 
-<section class="band" style="padding-top:0"><div class="wrap">
-  <details><summary>How to open the live version</summary>
-  <p>On the computer that runs the bot: <code>tradebot daemon</code>, then open <code>http://localhost:8787</code>. It refreshes every 15 seconds from the bot's journal. The kill switch there asks for your <code>WEBHOOK_SECRET</code>.</p>
+<section role="tabpanel" id="log" aria-labelledby="t-log" hidden><div class="band"><div class="wrap">
+  <h2>Decision log</h2>
+  <div class="filters" id="filters">
+    <button type="button" data-f="all" aria-pressed="true">All</button>
+    <button type="button" data-f="trade" aria-pressed="false">Trades</button>
+    <button type="button" data-f="decision" aria-pressed="false">Decisions</button>
+    <button type="button" data-f="problem" aria-pressed="false">Problems and blocks</button>
+    <button type="button" data-f="control" aria-pressed="false">Controls</button>
+    <input type="search" id="q" placeholder="Search, e.g. BTC" aria-label="Search the log">
+    <label class="switch" style="font-weight:500;font-size:14px"><input type="checkbox" id="quiet" checked> Hide repeated “no change”</label>
+  </div>
+  <ul class="log" id="fullLog"></ul>
+</div></div></section>
+
+<section role="tabpanel" id="controls" aria-labelledby="t-controls" hidden><div class="band"><div class="wrap">
+  <h2>Controls</h2>
+  <p class="note" id="ctlNote" style="margin:0 0 14px"></p>
+  <div class="ctl">
+    <div class="card">
+      <h3>Trading</h3>
+      <p class="sub" id="ctlState">–</p>
+      <div class="btns">
+        <button type="button" id="bPause">Pause new trades</button>
+        <button type="button" id="bResume" class="primary">Resume</button>
+        <button type="button" id="bSync">Check Alpaca now</button>
+        <button type="button" id="bKill" class="alarm">Kill switch</button>
+      </div>
+      <small>Pause stops new trades and alerts until you resume, even after a restart. Stops are still watched. Kill stops every account for the rest of the day.</small>
+      <label class="switch" style="font-weight:500;font-size:14px"><input type="checkbox" id="remember"> Remember my secret in this tab</label>
+    </div>
+    <div class="card">
+      <label class="switch"><input type="checkbox" id="keysOn"> Keyboard shortcuts</label>
+      <dl class="keys">
+        <dt><kbd>1</kbd>–<kbd>6</kbd></dt><dd>switch tabs</dd>
+        <dt><kbd>P</kbd></dt><dd>pause (asks first)</dd>
+        <dt><kbd>R</kbd></dt><dd>resume (asks first)</dd>
+        <dt><kbd>K</kbd></dt><dd>kill switch (asks first)</dd>
+        <dt><kbd>C</kbd></dt><dd>check Alpaca now</dd>
+        <dt><kbd>V</kbd></dt><dd>voice on or off</dd>
+        <dt><kbd>/</kbd></dt><dd>search the log</dd>
+        <dt><kbd>?</kbd></dt><dd>this list</dd>
+        <dt><kbd>Esc</kbd></dt><dd>close a dialog</dd>
+      </dl>
+    </div>
+    <div class="card">
+      <label class="switch"><input type="checkbox" id="voiceOn"> Voice commands</label>
+      <label class="switch" style="font-weight:500;font-size:14px"><input type="checkbox" id="speakOn"> Answer out loud</label>
+      <ul class="phr">
+        <li><kbd>bot status</kbd> reads the summary</li>
+        <li><kbd>show markets</kbd>, <kbd>show trades</kbd>, <kbd>show log</kbd>…</li>
+        <li><kbd>pause trading</kbd>, <kbd>resume trading</kbd></li>
+        <li><kbd>kill switch</kbd>, <kbd>check alpaca</kbd></li>
+        <li>then <kbd>confirm</kbd> or <kbd>cancel</kbd></li>
+        <li><kbd>stop listening</kbd></li>
+      </ul>
+      <small>Voice never places trades. Every control asks you to confirm. Works in Chrome or Edge on the bot's computer (localhost); the browser asks once for the microphone.</small>
+      <p id="heard" aria-live="polite"></p>
+    </div>
+  </div>
+  <details style="margin-top:24px"><summary>How to open the live version</summary>
+  <p>On the computer that runs the bot: <code>tradebot daemon</code>, then open <code>http://localhost:8787</code>. It refreshes every 15 seconds. The controls ask for your <code>WEBHOOK_SECRET</code> from <code>.env</code>.</p>
   </details>
-</div></section>
+</div></div></section>
+</main>
 
-<dialog id="dlg">
-  <h2>Stop all trading today?</h2>
-  <p id="dlgText">No new entries on any account for the rest of the day. Open positions are sold at their next price check.</p>
-  <label for="secret" id="secretLbl">Webhook secret</label>
-  <input id="secret" type="password" autocomplete="off">
-  <div class="row"><button id="confirmKill" type="button" style="background:var(--alarm);color:#fff">Stop trading</button><button id="cancelKill" type="button" class="ghost">Cancel</button></div>
-  <p class="note" id="killMsg"></p>
+<dialog id="dlg" aria-labelledby="dlgTitle">
+  <h2 id="dlgTitle"></h2>
+  <p id="dlgText"></p>
+  <div id="secretBox"><label for="secret">Webhook secret</label><input id="secret" type="password" autocomplete="off"></div>
+  <div class="row"><button id="dlgOk" type="button"></button><button id="dlgCancel" type="button">Cancel</button></div>
+  <p class="note" id="dlgMsg" aria-live="polite"></p>
 </dialog>
+<div id="toast" role="status"></div>
 
 <script id="embedded" type="application/json">null</script>
 <script>
 {
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const money = (x, d=0) => { if (x == null) return '–'; if (Math.abs(x) < 1 && x !== 0 && d === 0) d = 2; const r = Number(x.toFixed(d)); return (r < 0 ? '−$' : '$') + Math.abs(r).toLocaleString('en-US', {minimumFractionDigits:d, maximumFractionDigits:d}); };
-const px = x => x == null ? '–' : x >= 1000 ? money(x, 0) : money(x, 2);
-const pct = (x, d=1) => x == null ? '–' : (x > 0 ? '+' : x < 0 ? '−' : '') + Math.abs(x*100).toFixed(d) + '%';
+const money = (x, d=0) => { if (x == null || isNaN(x)) return '–'; x = Number(x); if (Math.abs(x) < 1 && x !== 0 && d === 0) d = 2; const r = Number(x.toFixed(d)); return (r < 0 ? '−$' : '$') + Math.abs(r).toLocaleString('en-US', {minimumFractionDigits:d, maximumFractionDigits:d}); };
+const px = x => x == null ? '–' : Math.abs(x) >= 1000 ? money(x, 0) : money(x, 2);
+const pct = (x, d=1) => x == null || isNaN(x) ? '–' : (x > 0 ? '+' : x < 0 ? '−' : '') + Math.abs(x*100).toFixed(d) + '%';
 const day = s => s ? new Date(s.length <= 10 ? s + 'T12:00:00' : s).toLocaleDateString('en-US', {month:'short', day:'numeric', year:'numeric'}) : '';
+const when = s => s ? new Date(s).toLocaleString('en-US', {month:'short', day:'numeric', year:'numeric', hour:'numeric', minute:'2-digit'}) : '';
 const maxDD = arr => { let hi = 0, dd = 0; for (const p of arr) { hi = Math.max(hi, p.value); dd = Math.max(dd, 1 - p.value / hi); } return dd; };
-let S = null, allTrades = false;
+const store = { get: (k, d) => { try { const v = localStorage.getItem('tb-' + k); return v == null ? d : v === '1'; } catch { return d; } },
+                set: (k, v) => { try { localStorage.setItem('tb-' + k, v ? '1' : '0'); } catch {} } };
+let S = null, allTrades = false, logFilter = 'all';
+const isLive = () => S && S.mode === 'live';
 
+function toast(msg, ms = 3500) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', ms); }
+
+// ---------- tabs ----------
+const TABS = ['overview', 'markets', 'accounts', 'trades', 'log', 'controls'];
+function tab(name, focus) {
+  if (!TABS.includes(name)) name = 'overview';
+  for (const t of TABS) {
+    const b = $('t-' + t), on = t === name;
+    b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; $(t).hidden = !on;
+  }
+  if (focus) $('t-' + name).focus();
+  if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
+  if (name === 'overview') draw();
+  if (name === 'markets') drawMarkets();
+}
+$('tabs').addEventListener('click', e => { const b = e.target.closest('[role=tab]'); if (b) tab(b.id.slice(2)); });
+$('tabs').addEventListener('keydown', e => {
+  const i = TABS.indexOf(document.activeElement.id?.slice(2)); if (i < 0) return;
+  if (e.key === 'ArrowRight') tab(TABS[(i + 1) % TABS.length], true);
+  if (e.key === 'ArrowLeft') tab(TABS[(i + TABS.length - 1) % TABS.length], true);
+});
+
+// ---------- log text ----------
+function eventText(e) {
+  const d = e.detail || {};
+  switch (e.kind) {
+    case 'trend_decision': return `${e.symbol}: target ${Math.round((d.target ?? 0)*100)}%, held ${Math.round((d.held ?? 0)*100)}% at ${px(d.price)}${d.actions && d.actions.length ? '. Traded.' : '. No change.'}`;
+    case 'entry': return `${e.symbol}: bought ${d.qty} @ ${px(d.price)}`;
+    case 'scale_in': return `${e.symbol}: added ${d.qty} @ ${px(d.price)}`;
+    case 'reduce': return `${e.symbol}: trimmed ${d.qty} @ ${px(d.price)}`;
+    case 'exit': return `${e.symbol}: sold ${d.qty} @ ${px(d.price)} (${d.reason})`;
+    case 'block': return `${e.symbol || 'order'}: blocked, ${(d.reasons || []).join('; ')}`;
+    case 'kill': return `Kill switch: ${d.reason}`;
+    case 'pause': return `Paused: ${d.reason || ''}`;
+    case 'resume': return `Resumed: ${d.reason || ''}`;
+    case 'drawdown_reset': return `Drawdown halt cleared: ${d.reason || ''}`;
+    default: return `${e.kind}${e.symbol ? ' ' + e.symbol : ''}`;
+  }
+}
+const KIND = { entry: 'trade', exit: 'trade', scale_in: 'trade', reduce: 'trade', trend_decision: 'decision', block: 'problem', kill: 'control', pause: 'control', resume: 'control', drawdown_reset: 'control' };
+function events(quiet) {
+  const seen = new Set();
+  return S.events.filter(e => {
+    if (e.kind === 'pass') return false;
+    if (!quiet || e.kind !== 'trend_decision' || (e.detail.actions || []).length) return true;
+    const k = e.account + e.symbol; if (seen.has(k)) return false; seen.add(k); return true;
+  });
+}
+const li = (ts, who, text, cls = '') => `<li class="${cls}"><time>${esc(when(ts))}${who ? ' · ' + esc(who) : ''}</time>${esc(text)}</li>`;
+
+// ---------- render ----------
 function render(s) {
   S = s;
-  const live = s.mode === 'live';
-  const eq = s.equity, bm = s.benchmark;
+  const live = isLive(), paused = s.paused || null, hb = s.heartbeat || {};
   $('mode').textContent = live
-    ? `Live paper trading. Last loop ${s.heartbeat.last_step ? new Date(s.heartbeat.last_step).toLocaleTimeString() : 'not yet'}, ${s.heartbeat.errors ?? 0} errors.`
-    : `Preview: the bot's own code replayed on real daily prices, ${day(s.replay.since)} to ${day(s.replay.until)}. Paper money, fees included; not live trades.`;
+    ? `Live paper trading. Last loop ${hb.last_step ? new Date(hb.last_step).toLocaleTimeString() : 'not yet'}, ${hb.errors ?? 0} problems since start.`
+    : `Preview: the bot's own code replayed on real daily prices, ${day(s.replay?.since)} to ${day(s.replay?.until)}. Paper money, fees included; not live trades.`;
+  $('pill').textContent = !live ? 'Preview' : paused ? 'Paused' : 'Running';
+  $('pill').className = 'pill' + (!live ? ' off' : paused ? ' paused' : '');
+  $('banner').style.display = paused ? 'block' : 'none';
+  $('bannerText').textContent = paused ? `Reason: ${paused}.` : '';
+
+  // overview numbers
+  const eq = s.equity, bm = s.benchmark;
   const start = s.trend_start, last = eq.length ? eq[eq.length-1].value : start;
   $('val').textContent = money(last);
   $('chg').textContent = `${pct(last/start - 1)} since ${eq.length ? day(eq[0].date) : 'start'} (${money(start)} start)`;
@@ -174,62 +351,127 @@ function render(s) {
   $('bdd').textContent = bm.length ? pct(-maxDD(bm)) : '–';
   $('ntr').textContent = s.trades.length;
   $('hold').textContent = `${s.sleeves.filter(x => x.qty > 0).length} of ${s.sleeves.length}`;
-  draw();
 
-  $('sleeveTitle').textContent = s.sleeves.every(x => !x.qty) ? 'Markets: all in cash, every trend is down' : 'Markets';
-  $('sleeves').innerHTML = s.sleeves.map(x => {
-    const st = x.waiting_after_stop ? ['wait', 'Stopped out, waiting for a new trend'] : x.qty > 0 ? ['hold', 'Holding'] : ['cash', 'In cash'];
-    const gap = x.sma100 ? x.price / x.sma100 - 1 : null;
-    const w = Math.round((x.target ?? 0) * 100);
-    return `<div class="strip">
-      <div><h3>${esc(x.symbol)}</h3><small>${esc(x.rule)}</small></div>
-      <div><span class="state ${st[0]}">${st[1]}</span><small>${x.qty > 0 ? `${esc(x.qty)} @ ${px(x.entry)}, stop ${px(x.stop)}` : 'No position'}</small></div>
-      <div>${px(x.price)} <small>${gap == null ? '' : `${pct(gap)} vs 100-day average ${px(x.sma100)}`}</small></div>
-      <div>Target ${w}%<div class="meter" aria-label="target ${w}%"><span style="width:${w}%"></span></div><small>sleeve ${money(x.sleeve_equity)}</small></div>
-    </div>`;
+  // needs attention
+  const attn = [];
+  for (const a of s.accounts) if (a.blocks.length) attn.push(`${a.account} cannot trade: ${a.blocks.join('; ')}`);
+  const br = s.broker || {};
+  if (br.error) attn.push(`Alpaca check failed: ${br.error}`);
+  for (const r of br.reconcile || []) if (!r.ok) attn.push(`Position mismatch ${r.symbol}: bot ${r.bot_qty}, Alpaca ${r.broker_qty}`);
+  for (const w of (s.warnings || []).slice(0, 3)) attn.push(`${when(w.ts)}: ${w.text}`);
+  $('attn').innerHTML = attn.map(t => `<p>${esc(t)}</p>`).join('');
+
+  $('miniMkts').innerHTML = s.sleeves.map(x => {
+    const st = stateOf(x);
+    return `<div class="row"><div><strong>${esc(x.symbol)}</strong> <span class="state ${st[0]}">${st[1]}</span><span class="sub">${x.qty > 0 ? `${esc(x.qty)} @ ${px(x.entry)}` : 'no position'} · target ${Math.round((x.target ?? 0)*100)}%</span></div><div>${px(x.price)}</div></div>`;
+  }).join('') || '<p class="empty">No trend markets set up.</p>';
+  $('miniLog').innerHTML = events(true).slice(0, 6).map(e => li(e.ts, e.account, eventText(e))).join('') || '<li class="empty">No decisions yet.</li>';
+
+  // markets
+  $('mktTitle').textContent = s.sleeves.length && s.sleeves.every(x => !x.qty) ? 'Markets: all in cash, every trend is down' : 'Markets';
+  $('mkts').innerHTML = s.sleeves.map((x, i) => {
+    const st = stateOf(x), gap = x.sma100 ? x.price / x.sma100 - 1 : null, w = Math.round((x.target ?? 0) * 100);
+    const ld = x.last_decision;
+    return `<article class="card mkt">
+      <header><h3>${esc(x.symbol)}</h3><span class="state ${st[0]}">${st[1]}</span></header>
+      <small>${esc(x.rule)} · ${esc(x.account)} · ${Math.round(x.allocation*100)}% of the account</small>
+      <svg class="spark" data-i="${i}" height="150" role="img" aria-label="${esc(x.symbol)} price and 100-day average"></svg>
+      <dl>
+        <div><dt>Price</dt><dd>${px(x.price)}</dd></div>
+        <div><dt>vs 100-day avg</dt><dd class="${gap > 0 ? 'pos' : gap < 0 ? 'neg' : ''}">${pct(gap)}</dd></div>
+        <div><dt>Sleeve value</dt><dd>${money(x.sleeve_equity)}</dd></div>
+        <div><dt>Position</dt><dd>${x.qty > 0 ? esc(x.qty) : 'none'}</dd></div>
+        <div><dt>Entry / stop</dt><dd>${x.qty > 0 ? `${px(x.entry)} / ${px(x.stop)}` : '–'}</dd></div>
+        <div><dt>Open P&amp;L</dt><dd class="${x.unrealized > 0 ? 'pos' : x.unrealized < 0 ? 'neg' : ''}">${x.unrealized == null ? '–' : money(x.unrealized)}</dd></div>
+      </dl>
+      <div style="margin-top:10px">Target ${w}%<div class="meter" aria-label="target ${w}%"><span style="width:${w}%"></span></div></div>
+      <small style="margin-top:8px">${ld ? `Last decision ${esc(when(ld.ts))} for the ${esc(day(ld.session))} close` : 'No decision yet'}</small>
+    </article>`;
   }).join('');
 
-  $('accts').innerHTML = s.accounts.map(a => `<div class="acct">
+  // accounts
+  $('accts').innerHTML = s.accounts.map(a => `<div class="card acct">
       <small>${esc(a.kind === 'trend' ? 'Setup D, daily trend' : 'Day trading, setups A–C')} · ${esc(a.broker)}</small>
       <b>${esc(a.account)}</b>
       <span class="st ${a.blocks.length ? 'no' : 'ok'}">${a.blocks.length ? 'Blocked' : 'Can trade'}</span>
       <small>${a.blocks.length ? esc(a.blocks.join('; ')) : `started ${money(a.start)}, ${money(a.realized_equity)} after closed trades`}</small>
+      ${a.day_pnl ? `<small>today ${money(a.day_pnl)}</small>` : ''}
     </div>`).join('');
+  $('broker').innerHTML = brokerHtml(br);
 
-  const shown = allTrades ? s.trades : s.trades.slice(0, 10);
-  $('more').hidden = s.trades.length <= 10;
+  // trades
+  $('tradesTitle').textContent = `Trades (${s.trades.length})`;
+  const shown = allTrades ? s.trades : s.trades.slice(0, 15);
+  $('more').hidden = s.trades.length <= 15;
   $('more').textContent = allTrades ? 'Show fewer' : `Show all ${s.trades.length} trades`;
-  $('trades').tBodies[0].innerHTML = shown.map(t => `<tr>
-      <td>${esc(t.id)}</td><td>${esc(t.symbol)}</td><td>${day(t.opened_at)}</td><td>${t.status === 'open' ? 'open' : day(t.closed_at)}</td>
-      <td class="n">${px(t.entry)}</td><td class="n">${px(t.exit_price)}</td>
-      <td class="n ${t.pnl > 0 ? 'pos' : t.pnl < 0 ? 'neg' : ''}">${t.pnl == null ? '–' : money(t.pnl)}</td></tr>`).join('');
+  $('tradeTable').tBodies[0].innerHTML = shown.map(t => `<tr>
+      <td>${esc(t.id)}</td><td>${esc(t.account)}</td><td>${esc(t.symbol)}</td><td>${day(t.opened_at)}</td><td>${t.status === 'open' ? 'open' : day(t.closed_at)}</td>
+      <td class="n">${esc(t.qty)}</td><td class="n">${px(t.entry)}</td><td class="n">${px(t.exit_price)}</td>
+      <td class="n ${t.pnl > 0 ? 'pos' : t.pnl < 0 ? 'neg' : ''}">${t.pnl == null ? '–' : money(t.pnl)}</td></tr>`).join('') || '<tr><td colspan="9" class="empty">No trades yet.</td></tr>';
 
-  // Keep every action; of the "no change" decisions keep only the latest per market.
-  const seen = new Set();
-  const evs = s.events.filter(e => {
-    if (e.kind === 'pass') return false;
-    if (e.kind !== 'trend_decision' || (e.detail.actions || []).length) return true;
-    const k = e.account + e.symbol; if (seen.has(k)) return false; seen.add(k); return true;
-  });
-  $('log').innerHTML = evs.slice(0, 30).map(e => {
-    const d = e.detail || {};
-    let text = e.kind;
-    if (e.kind === 'trend_decision') text = `${e.symbol}: target ${Math.round((d.target ?? 0)*100)}%, held ${Math.round((d.held ?? 0)*100)}% at ${px(d.price)}${d.actions && d.actions.length ? '. Traded.' : '. No change.'}`;
-    else if (e.kind === 'entry') text = `${e.symbol}: bought ${d.qty} @ ${px(d.price)}`;
-    else if (e.kind === 'scale_in') text = `${e.symbol}: added ${d.qty} @ ${px(d.price)}`;
-    else if (e.kind === 'exit') text = `${e.symbol}: sold ${d.qty} @ ${px(d.price)} (${d.reason})`;
-    else if (e.kind === 'block') text = `${e.symbol}: blocked, ${(d.reasons || []).join('; ')}`;
-    else if (e.kind === 'kill') text = `Kill switch: ${d.reason}`;
-    return `<li><time>${esc(new Date(e.ts).toLocaleString('en-US', {month:'short', day:'numeric', year:'numeric', hour:'numeric', minute:'2-digit'}))} · ${esc(e.account)}</time>${esc(text)}</li>`;
-  }).join('') || '<li>No decisions yet.</li>';
+  renderLog();
+  renderControls();
+  if (!$('overview').hidden) draw();
+  if (!$('markets').hidden) drawMarkets();
+}
+const stateOf = x => x.waiting_after_stop ? ['wait', 'Stopped out, waiting'] : x.qty > 0 ? ['hold', 'Holding'] : ['cash', 'In cash'];
+
+function brokerHtml(b) {
+  if (!isLive()) return `<div class="card"><p style="margin:0">Not shown in the preview. In the live dashboard this panel checks the Alpaca paper account every 5 minutes: account status, cash and buying power, positions, whether Alpaca's positions match the bot's journal, and whether Alpaca's market calendar matches the bot's holiday rules.</p></div>`;
+  if (!b.enabled) return `<div class="card"><p style="margin:0">Not connected. Put <code>APCA_API_KEY_ID</code> and <code>APCA_API_SECRET_KEY</code> (paper keys) in <code>.env</code>, run <code>tradebot alpaca-check</code>, then restart <code>tradebot daemon</code>.</p></div>`;
+  if (!b.checked) return `<div class="card"><p style="margin:0">Connected. First check runs within one loop.</p></div>`;
+  if (b.error) return `<div class="card"><p class="no" style="margin:0">Last check ${esc(when(b.checked))} failed: ${esc(b.error)}</p></div>`;
+  const a = b.account || {}, c = b.clock || {};
+  const rec = b.reconcile || [], pos = b.positions || [], diffs = b.calendar_diffs || [];
+  return `<div class="accts" style="margin-bottom:16px">
+      <div class="card acct"><small>Status</small><b>${esc(a.status || '–')}</b><span class="st ${a.trading_blocked ? 'no' : 'ok'}">${a.trading_blocked ? 'Trading blocked' : 'Can trade'}</span><small>crypto ${esc(a.crypto_status || '–')}</small></div>
+      <div class="card acct"><small>Equity</small><b>${money(+a.equity)}</b><small>cash ${money(+a.cash)}</small></div>
+      <div class="card acct"><small>Buying power</small><b>${money(+a.buying_power)}</b><small>${a.pattern_day_trader ? 'flagged pattern day trader' : 'not flagged PDT'}</small></div>
+      <div class="card acct"><small>Stock market</small><b>${c.is_open ? 'Open' : 'Closed'}</b><small>${c.is_open ? 'closes ' + esc(when(c.next_close)) : 'opens ' + esc(when(c.next_open))}</small></div>
+    </div>
+    <div class="cols">
+      <div><h3 style="margin-bottom:8px">Bot vs Alpaca positions</h3>
+        <div class="scroll"><table class="stack"><thead><tr><th>Market</th><th class="n">Bot</th><th class="n">Alpaca</th><th>Match</th></tr></thead><tbody>
+        ${rec.map(r => `<tr><td>${esc(r.symbol)}</td><td class="n">${esc(r.bot_qty)}</td><td class="n">${esc(r.broker_qty)}</td><td class="${r.ok ? 'ok' : 'no'}">${r.ok ? 'Yes' : 'No'}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">No positions on either side.</td></tr>'}
+        </tbody></table></div></div>
+      <div><h3 style="margin-bottom:8px">Alpaca positions</h3>
+        <div class="scroll"><table class="stack"><thead><tr><th>Market</th><th class="n">Qty</th><th class="n">Avg entry</th><th class="n">Value</th><th class="n">Open P&amp;L</th></tr></thead><tbody>
+        ${pos.map(p => `<tr><td>${esc(p.symbol)}</td><td class="n">${esc(p.qty)}</td><td class="n">${px(+p.avg_entry_price)}</td><td class="n">${money(+p.market_value)}</td><td class="n ${+p.unrealized_pl > 0 ? 'pos' : +p.unrealized_pl < 0 ? 'neg' : ''}">${money(+p.unrealized_pl)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">None.</td></tr>'}
+        </tbody></table></div></div>
+    </div>
+    <p class="note">Checked ${esc(when(b.checked))}. Market calendar: ${diffs.length ? `<span class="no">${diffs.length} day(s) differ from Alpaca: ${esc(diffs.slice(0, 3).join('; '))}</span>` : 'matches Alpaca for the next 60 days.'}</p>`;
 }
 
+function renderLog() {
+  if (!S) return;
+  const q = $('q').value.trim().toLowerCase();
+  let items = events($('quiet').checked).map(e => ({ ts: e.ts, who: e.account, text: eventText(e), k: KIND[e.kind] || 'other' }));
+  items = items.concat((S.warnings || []).map(w => ({ ts: w.ts, who: 'bot', text: w.text, k: 'problem', w: true })));
+  items.sort((a, b) => b.ts.localeCompare(a.ts));
+  if (logFilter !== 'all') items = items.filter(i => i.k === logFilter);
+  if (q) items = items.filter(i => (i.text + ' ' + i.who).toLowerCase().includes(q));
+  $('fullLog').innerHTML = items.slice(0, 200).map(i => li(i.ts, i.who, i.text, i.w ? 'w' : '')).join('') || '<li class="empty">Nothing matches.</li>';
+}
+$('filters').addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (!b) return; logFilter = b.dataset.f; for (const x of $('filters').querySelectorAll('[data-f]')) x.setAttribute('aria-pressed', x === b); renderLog(); });
+$('q').addEventListener('input', renderLog);
+$('quiet').addEventListener('change', renderLog);
+$('more').addEventListener('click', () => { allTrades = !allTrades; render(S); });
+
+function renderControls() {
+  const live = isLive(), p = S.paused;
+  $('ctlState').textContent = !live ? 'Preview: the buttons explain what they do but change nothing.' : p ? `Paused: ${p}` : 'Running. New trades allowed within the risk limits.';
+  $('bPause').disabled = live && !!p; $('bResume').disabled = live && !p;
+  $('bSync').disabled = live && !(S.broker && S.broker.enabled);
+  $('ctlNote').textContent = live ? '' : 'This is the preview. Open the live dashboard on the bot\'s computer to use these.';
+}
+
+// ---------- charts ----------
 const svg = $('eq'), tip = $('tip');
 function draw() {
-  if (!S) return;
+  if (!S || $('overview').hidden) return;
   const W = svg.clientWidth || 600, H = 320, L = 58, R = 14, T = 12, B = 28;
   const eq = S.equity, bm = S.benchmark;
-  if (!eq.length) { svg.innerHTML = `<text x="${W/2}" y="${H/2}" text-anchor="middle" fill="var(--mute)">No history yet: the first decision draws the line.</text>`; return; }
+  if (eq.length < 2) { svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.innerHTML = `<text x="${W/2}" y="${H/2}" text-anchor="middle" fill="var(--mute)">${eq.length ? 'One day so far: the line starts after the next daily decision.' : 'No history yet: the first decision draws the line.'}</text>`; return; }
   const dates = eq.map(p => p.date);
   const bmap = new Map(bm.map(p => [p.date, p.value]));
   let lastB = null;
@@ -239,22 +481,18 @@ function draw() {
   const pad = (hi - lo) * 0.08 || 1; lo -= pad; hi += pad;
   const x = i => L + (W - L - R) * (dates.length > 1 ? i / (dates.length - 1) : 0.5);
   const y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
-  const step = Math.pow(10, Math.floor(Math.log10((hi - lo) / 4)));
-  const tick = [1, 2, 2.5, 5, 10].map(m => m * step).find(t => (hi - lo) / t <= 5);
-  let g = '';
-  for (let v = Math.ceil(lo / tick) * tick; v <= hi; v += tick)
-    g += `<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${L-8}" y="${y(v)+4}" text-anchor="end" font-size="12" fill="var(--mute)">${money(v)}</text>`;
+  let g = yAxis(lo, hi, y, L, W - R);
   let prevY = '';
-  dates.forEach((d, i) => { const yr = d.slice(0, 4); if (yr !== prevY && (i > 0 || dates.length < 60)) { g += `<text x="${x(i)}" y="${H-8}" text-anchor="middle" font-size="12" fill="var(--mute)">${yr}</text>`; } prevY = yr; });
-  const path = arr => arr.map((v, i) => v == null ? '' : `${i && arr[i-1] != null ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
+  dates.forEach((d, i) => { const yr = d.slice(0, 4); if (yr !== prevY && (i > 0 || dates.length < 60)) g += `<text x="${x(i)}" y="${H-8}" text-anchor="middle" font-size="12" fill="var(--mute)">${yr}</text>`; prevY = yr; });
   g += `<line x1="${L}" x2="${W-R}" y1="${y(S.trend_start)}" y2="${y(S.trend_start)}" stroke="var(--mute)" stroke-dasharray="3 4"/>`;
-  g += `<path d="${path(bv)}" fill="none" stroke="var(--s2)" stroke-width="2"/>`;
-  g += `<path d="${path(eq.map(p => p.value))}" fill="none" stroke="var(--s1)" stroke-width="2"/>`;
+  g += `<path d="${path(bv, x, y)}" fill="none" stroke="var(--s2)" stroke-width="2"/>`;
+  g += `<path d="${path(eq.map(p => p.value), x, y)}" fill="none" stroke="var(--s1)" stroke-width="2"/>`;
   g += `<line id="hair" y1="${T}" y2="${H-B}" stroke="var(--mute)" visibility="hidden"/><circle id="d1" r="4" fill="var(--s1)" stroke="var(--bg)" stroke-width="2" visibility="hidden"/><circle id="d2" r="4" fill="var(--s2)" stroke="var(--bg)" stroke-width="2" visibility="hidden"/>`;
-  g += `<rect x="${L}" y="${T}" width="${W-L-R}" height="${H-T-B}" fill="transparent" id="hit" tabindex="0"/>`;
+  g += `<rect x="${L}" y="${T}" width="${W-L-R}" height="${H-T-B}" fill="transparent" id="hit" tabindex="0" aria-label="Chart: use arrow keys to move through dates"/>`;
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   svg.innerHTML = g;
   const hit = svg.querySelector('#hit');
+  let cur = dates.length - 1;
   const show = i => {
     i = Math.max(0, Math.min(dates.length - 1, i));
     const hx = x(i);
@@ -270,38 +508,200 @@ function draw() {
     tip.style.top = '40px';
     cur = i;
   };
-  let cur = dates.length - 1;
   hit.addEventListener('pointermove', e => { const r = svg.getBoundingClientRect(); show(Math.round(((e.clientX - r.left) * W / r.width - L) / (W - L - R) * (dates.length - 1))); });
   hit.addEventListener('pointerleave', () => { tip.style.display = 'none'; for (const id of ['hair', 'd1', 'd2']) svg.querySelector('#' + id).setAttribute('visibility', 'hidden'); });
   hit.addEventListener('focus', () => show(cur));
-  hit.addEventListener('keydown', e => { if (e.key === 'ArrowLeft') show(cur - 5); if (e.key === 'ArrowRight') show(cur + 5); });
+  hit.addEventListener('blur', () => { tip.style.display = 'none'; });
+  hit.addEventListener('keydown', e => { if (e.key === 'ArrowLeft') { show(cur - 5); e.preventDefault(); } if (e.key === 'ArrowRight') { show(cur + 5); e.preventDefault(); } });
 }
-const chartObserver = new ResizeObserver(draw);
-chartObserver.observe(svg);
+const path = (arr, x, y) => arr.map((v, i) => v == null ? '' : `${i && arr[i-1] != null ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('');
+function yAxis(lo, hi, y, L, Rx, fmt = money) {
+  const step = Math.pow(10, Math.floor(Math.log10((hi - lo) / 4)));
+  const tick = [1, 2, 2.5, 5, 10].map(m => m * step).find(t => (hi - lo) / t <= 5);
+  let g = '';
+  for (let v = Math.ceil(lo / tick) * tick; v <= hi; v += tick)
+    g += `<line x1="${L}" x2="${Rx}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${L-8}" y="${y(v)+4}" text-anchor="end" font-size="12" fill="var(--mute)">${fmt(v)}</text>`;
+  return g;
+}
+function drawMarkets() {
+  if (!S || $('markets').hidden) return;
+  for (const el of document.querySelectorAll('svg.spark')) {
+    const x0 = S.sleeves[+el.dataset.i], c = (x0.spark || []).filter(v => v != null);
+    const W = el.clientWidth || 360, H = 150, L = 58, R = 8, T = 8, B = 8;
+    el.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    if (c.length < 2) { el.innerHTML = `<text x="${W/2}" y="${H/2}" text-anchor="middle" fill="var(--mute)" font-size="13">No price history yet</text>`; continue; }
+    const avg = c.map((_, i) => i >= 99 ? c.slice(i - 99, i + 1).reduce((a, b) => a + b, 0) / 100 : null);
+    const n = Math.min(120, c.length), from = c.length - n;
+    const pc = c.slice(from), pa = avg.slice(from);
+    const vals = pc.concat(pa.filter(v => v != null)); if (x0.qty > 0 && x0.stop) vals.push(x0.stop);
+    let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo) * 0.06 || 1; lo -= pad; hi += pad;
+    const x = i => L + (W - L - R) * i / (n - 1), y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+    let g = yAxis(lo, hi, y, L, W - R, px);
+    if (x0.qty > 0 && x0.stop) g += `<line x1="${L}" x2="${W-R}" y1="${y(x0.stop)}" y2="${y(x0.stop)}" stroke="var(--alarm)" stroke-dasharray="4 3"/>`;
+    g += `<path d="${path(pa, x, y)}" fill="none" stroke="var(--s2)" stroke-width="2"/>`;
+    g += `<path d="${path(pc, x, y)}" fill="none" stroke="var(--s1)" stroke-width="2"/>`;
+    g += `<circle cx="${x(n-1)}" cy="${y(pc[n-1])}" r="3.5" fill="var(--s1)"/>`;
+    el.innerHTML = g;
+  }
+}
+new ResizeObserver(() => { draw(); drawMarkets(); }).observe(document.body);
 
-$('more').addEventListener('click', () => { allTrades = !allTrades; render(S); });
-const dlg = $('dlg');
-$('kill').addEventListener('click', () => {
-  const live = S && S.mode === 'live';
-  $('secret').hidden = $('secretLbl').hidden = !live;
-  $('killMsg').textContent = live ? '' : 'Preview only: in the live dashboard this button stops the bot.';
-  dlg.showModal();
-});
-$('cancelKill').addEventListener('click', () => dlg.close());
-$('confirmKill').addEventListener('click', async () => {
-  if (!S || S.mode !== 'live') { $('killMsg').textContent = 'Preview only: nothing was stopped.'; return; }
+// ---------- commands (pause / resume / kill / sync) ----------
+const ACTIONS = {
+  pause:  { title: 'Pause new trades?', text: 'No new trades and no TradingView alerts until you resume, even after a restart. Open positions stay, and their stops are still watched.', ok: 'Pause', cls: '' },
+  resume: { title: 'Resume trading?', text: 'The bot goes back to normal: daily decisions and alerts, within every risk limit.', ok: 'Resume', cls: 'primary' },
+  kill:   { title: 'Stop all trading today?', text: 'No new entries on any account for the rest of the day. Open positions are sold at their next price check.', ok: 'Stop trading', cls: 'alarm' },
+  sync:   { title: 'Check Alpaca now?', text: 'Reads the Alpaca paper account, positions and market clock. Changes nothing.', ok: 'Check now', cls: 'primary' },
+};
+const dlg = $('dlg'); let pending = null;
+const secretStore = { get: () => { try { return sessionStorage.getItem('tb-secret') || ''; } catch { return ''; } }, set: v => { try { v ? sessionStorage.setItem('tb-secret', v) : sessionStorage.removeItem('tb-secret'); } catch {} } };
+function ask(action, via = 'dashboard') {
+  const a = ACTIONS[action]; if (!a) return;
+  pending = { action, via };
+  $('dlgTitle').textContent = a.title; $('dlgText').textContent = a.text;
+  $('dlgOk').textContent = a.ok; $('dlgOk').className = a.cls;
+  const live = isLive(), saved = secretStore.get();
+  $('secretBox').hidden = !live || !!saved;
+  $('secret').value = saved;
+  $('dlgMsg').textContent = live ? (via === 'voice' ? 'Say "confirm" or "cancel".' : '') : 'Preview only: in the live dashboard this sends the command to the bot.';
+  if (!dlg.open) dlg.showModal();
+  if (!$('secretBox').hidden) $('secret').focus(); else $('dlgOk').focus();
+}
+async function confirmPending() {
+  if (!pending) return;
+  const { action, via } = pending;
+  if (!isLive()) { $('dlgMsg').textContent = 'Preview only: nothing was sent.'; say('Preview only. Nothing was sent.'); return; }
+  const secret = $('secret').value;
+  if (!secret) { $('secretBox').hidden = false; $('dlgMsg').textContent = 'Type your webhook secret first.'; $('secret').focus(); say('Type your webhook secret first.'); return; }
   try {
-    const r = await fetch('/api/kill', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({secret: $('secret').value, reason: 'dashboard kill switch'})});
-    $('killMsg').textContent = r.status === 202 ? 'Kill switch queued. The bot applies it within one loop.' : r.status === 401 ? 'Wrong secret. Nothing changed.' : `Not accepted (HTTP ${r.status}). Use "tradebot kill" in a terminal.`;
-  } catch (e) { $('killMsg').textContent = 'Could not reach the bot. Use "tradebot kill" in a terminal.'; }
+    const r = await fetch('/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret, action, reason: `${action} from the ${via}` }) });
+    if (r.status === 202) {
+      if ($('remember').checked) secretStore.set(secret);
+      pending = null; dlg.close();
+      const m = { pause: 'Pause sent.', resume: 'Resume sent.', kill: 'Kill switch sent.', sync: 'Alpaca check started.' }[action] + ' The bot applies it within one loop.';
+      toast(m); say(m); for (const ms of [1500, 4000, 7000, 11000]) setTimeout(poll, ms);
+    } else if (r.status === 401) { secretStore.set(''); $('secretBox').hidden = false; $('dlgMsg').textContent = 'Wrong secret. Nothing changed.'; say('Wrong secret. Nothing changed.'); }
+    else { $('dlgMsg').textContent = `Not accepted (HTTP ${r.status}). Use "tradebot ${action === 'sync' ? 'alpaca-check' : action}" in a terminal.`; }
+  } catch (e) { $('dlgMsg').textContent = 'Could not reach the bot. Is "tradebot daemon" running?'; }
+}
+$('dlgOk').addEventListener('click', confirmPending);
+$('dlgCancel').addEventListener('click', () => { pending = null; dlg.close(); });
+dlg.addEventListener('close', () => { pending = null; });
+$('secret').addEventListener('keydown', e => { if (e.key === 'Enter') confirmPending(); });
+$('kill').addEventListener('click', () => ask('kill'));
+$('bKill').addEventListener('click', () => ask('kill'));
+$('bPause').addEventListener('click', () => ask('pause'));
+$('bResume').addEventListener('click', () => ask('resume'));
+$('bannerResume').addEventListener('click', () => ask('resume'));
+$('bSync').addEventListener('click', () => ask('sync'));
+$('remember').checked = !!secretStore.get();
+$('remember').addEventListener('change', e => { if (!e.target.checked) secretStore.set(''); });
+
+// ---------- keyboard shortcuts ----------
+$('keysOn').checked = store.get('keys', true);
+$('keysOn').addEventListener('change', e => { store.set('keys', e.target.checked); toast(`Keyboard shortcuts ${e.target.checked ? 'on' : 'off'}.`); });
+document.addEventListener('keydown', e => {
+  if (!$('keysOn').checked || e.ctrlKey || e.metaKey || e.altKey || dlg.open) return;
+  if (e.target.closest('input,textarea,select')) return;
+  const k = e.key.toLowerCase();
+  if (k >= '1' && k <= '6') { tab(TABS[+k - 1], true); }
+  else if (k === 'p') ask('pause');
+  else if (k === 'r') ask('resume');
+  else if (k === 'k') ask('kill');
+  else if (k === 'c') ask('sync');
+  else if (k === 'v') setVoice(!$('voiceOn').checked);
+  else if (k === '/') { tab('log'); $('q').focus(); }
+  else if (k === '?') { tab('controls'); $('keysOn').focus(); }
+  else return;
+  e.preventDefault();
 });
 
+// ---------- voice ----------
+const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, wantVoice = false, restarts = 0;
+$('speakOn').checked = store.get('speak', true);
+$('speakOn').addEventListener('change', e => store.set('speak', e.target.checked));
+function say(text) {
+  if (!wantVoice || !$('speakOn').checked || !window.speechSynthesis) return;
+  speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+}
+function heard(t, reply) { $('heard').textContent = `Heard “${t}”${reply ? ' → ' + reply : ''}`; if (reply) toast(reply); }
+function statusText() {
+  if (!S) return 'No data yet.';
+  const eq = S.equity, last = eq.length ? eq[eq.length-1].value : S.trend_start;
+  const held = S.sleeves.filter(x => x.qty > 0).map(x => x.symbol.replace('-USD', ''));
+  const blocked = S.accounts.filter(a => a.blocks.length).length;
+  return `Trend accounts at ${money(last)}, ${pct(last/S.trend_start - 1).replace('−', 'minus ').replace('+', 'up ')}. ` +
+    (held.length ? `Holding ${held.join(' and ')}. ` : 'All in cash. ') +
+    (S.paused ? 'Bot is paused. ' : isLive() ? 'Bot is running. ' : 'This is the preview. ') +
+    (blocked ? `${blocked} account${blocked > 1 ? 's' : ''} blocked. ` : '') +
+    `${S.trades.length} trades so far.`;
+}
+function handle(raw) {
+  const t = raw.toLowerCase().trim();
+  if (!t) return;
+  if (dlg.open && pending) {
+    if (/\b(confirm|confirmed|yes do it)\b/.test(t)) { heard(raw, 'Confirming'); confirmPending(); return; }
+    if (/\b(cancel|no|never ?mind|stop)\b/.test(t)) { pending = null; dlg.close(); heard(raw, 'Cancelled'); say('Cancelled.'); return; }
+  }
+  if (/\b(buy|sell|short|order|purchase)\b/.test(t)) { const m = 'Voice cannot place trades.'; heard(raw, m); say(m); return; }
+  if (/\bstop listening\b|\bvoice off\b/.test(t)) { heard(raw, 'Voice off'); setVoice(false); return; }
+  if (/\bkill( switch)?\b|\bstop everything\b|\bemergency\b/.test(t)) { heard(raw, 'Kill switch: confirm?'); ask('kill', 'voice'); say('Kill switch. Say confirm or cancel.'); return; }
+  if (/\b(resume|unpause|start trading)\b/.test(t)) { heard(raw, 'Resume: confirm?'); ask('resume', 'voice'); say('Resume trading. Say confirm or cancel.'); return; }
+  if (/\bpause\b/.test(t)) { heard(raw, 'Pause: confirm?'); ask('pause', 'voice'); say('Pause trading. Say confirm or cancel.'); return; }
+  if (/\b(check|sync) (alpaca|broker)\b|\bcheck alpaca\b/.test(t)) { heard(raw, 'Alpaca check: confirm?'); ask('sync', 'voice'); say('Check Alpaca. Say confirm or cancel.'); return; }
+  if (/\b(status|how are we|how'?s the bot|summary)\b/.test(t)) { const s = statusText(); tab('overview'); heard(raw, s); say(s); return; }
+  if (/\b(refresh|reload|update)\b/.test(t)) { heard(raw, 'Refreshing'); poll(); return; }
+  const m = t.match(/\b(overview|home|markets?|accounts?|broker|alpaca|trades?|log|history|controls?|settings)\b/);
+  if (m) {
+    const map = { home: 'overview', market: 'markets', account: 'accounts', broker: 'accounts', alpaca: 'accounts', trade: 'trades', history: 'log', control: 'controls', settings: 'controls' };
+    const name = map[m[1]] || m[1]; tab(name); heard(raw, `Showing ${name}`); return;
+  }
+  heard(raw, 'Not a command. Try "bot status" or "show trades".');
+}
+function setVoice(on) {
+  if (on && !Rec) { $('voiceOn').checked = false; heard('', ''); $('heard').textContent = 'This browser has no speech recognition. Use Chrome or Edge on the bot\'s computer.'; toast('Voice needs Chrome or Edge.'); return; }
+  wantVoice = on; $('voiceOn').checked = on; store.set('voice', on);
+  $('mic').classList.toggle('on', on);
+  if (on) {
+    restarts = 0;
+    if (!rec) {
+      rec = new Rec(); rec.lang = 'en-US'; rec.continuous = true; rec.interimResults = false;
+      rec.onresult = e => { for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) handle(e.results[i][0].transcript); };
+      rec.onstart = () => { $('mic').classList.add('listening'); $('mic').textContent = 'Listening'; };
+      rec.onend = () => {
+        $('mic').classList.remove('listening'); $('mic').textContent = 'Voice on';
+        if (wantVoice && restarts++ < 50) setTimeout(() => { try { rec.start(); } catch {} }, 400);
+      };
+      rec.onerror = e => {
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+          wantVoice = false; $('voiceOn').checked = false; store.set('voice', false); $('mic').classList.remove('on');
+          $('heard').textContent = 'The microphone is blocked here. In the live dashboard (localhost in Chrome), allow the microphone when asked. Embedded previews cannot use it.';
+          toast('Microphone blocked.');
+        }
+      };
+    }
+    try { rec.start(); } catch {}
+    toast('Voice on. Say "bot status".');
+  } else {
+    if (rec) try { rec.stop(); } catch {}
+    if (window.speechSynthesis) speechSynthesis.cancel();
+    toast('Voice off.');
+  }
+}
+$('voiceOn').addEventListener('change', e => setVoice(e.target.checked));
+$('mic').addEventListener('click', () => setVoice(false));
+
+// ---------- data ----------
 const embedded = JSON.parse($('embedded').textContent);
 async function poll() {
+  if (embedded) return;
   try { const r = await fetch('/api/state', {cache: 'no-store'}); if (r.ok) render(await r.json()); else $('mode').textContent = `Bot answered HTTP ${r.status}.`; }
-  catch (e) { $('mode').textContent = 'Cannot reach the bot. Is "tradebot daemon" running?'; }
+  catch (e) { $('mode').textContent = 'Cannot reach the bot. Is "tradebot daemon" running?'; $('pill').textContent = 'Offline'; $('pill').className = 'pill off'; }
 }
+tab(location.hash.slice(1));
 if (embedded) render(embedded); else { poll(); setInterval(poll, 15000); }
+if (store.get('voice', false) && Rec) setVoice(true);
 }
 </script>
 </body>

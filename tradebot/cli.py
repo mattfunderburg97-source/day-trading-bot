@@ -326,7 +326,7 @@ def cmd_daemon(a) -> int:
     import queue
     import signal as _signal
 
-    from .daemon import Daemon, LiveMarketData
+    from .daemon import Daemon, best_market_data
     from .webhook import WebhookServer
 
     j = _journal()
@@ -338,7 +338,17 @@ def cmd_daemon(a) -> int:
         gw.alert = lambda text: notifier.send(text, key=None)
         day[asset] = gw
     runners = _trend_runners(j, alert=lambda text: notifier.send(text, key=None), broker_name=a.broker)
-    d = Daemon(day, runners, LiveMarketData(), notifier, alerts=alerts, heartbeat_path=a.heartbeat)
+    sync = None
+    from .alpaca import AlpacaClient, AlpacaSync
+    if AlpacaClient.configured():
+        alpaca_accounts = [r.gw.account for r in runners if "alpaca" in r.gw.broker.name]
+        sync = AlpacaSync(AlpacaClient(), j, alpaca_accounts)
+        print(f"Alpaca: stock prices from Alpaca; account check every 5 min "
+              f"(trend orders {'at Alpaca' if alpaca_accounts else 'in the local simulator'})")
+    else:
+        print("Alpaca keys not set: stock prices from yfinance (delayed ~15 min), no broker check")
+    d = Daemon(day, runners, best_market_data(), notifier, alerts=alerts, heartbeat_path=a.heartbeat,
+               broker_sync=sync)
     server = None
     secret = os.environ.get("WEBHOOK_SECRET", "")
     if len(secret) < 16:

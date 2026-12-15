@@ -43,6 +43,14 @@ class MarketData(Protocol):
         """Latest traded price."""
 
 
+def best_market_data():
+    """Alpaca for stocks when your keys are in .env (real-time), otherwise yfinance (delayed)."""
+    from .alpaca import AlpacaClient, AlpacaMarketData
+    if AlpacaClient.configured():
+        return AlpacaMarketData()
+    return LiveMarketData()
+
+
 class LiveMarketData:
     """Coinbase public candles for crypto (no key); yfinance for stocks (pip install 'tradebot[stocks]')."""
 
@@ -122,6 +130,7 @@ class Daemon:
         heartbeat_path: str | Path | None = "heartbeat.json",
         guard: PriceGuard | None = None,
         log: Callable[[str], None] = print,
+        broker_sync=None,
     ):
         self.day_gateways = day_gateways
         self.runners = runners
@@ -135,16 +144,42 @@ class Daemon:
         self.started = datetime.now(timezone.utc)
         self.last_step: datetime | None = None
         self.errors = 0
+        self.warnings: list[dict] = []                # latest problems, for the dashboard
         self._snapshot: dict = {"ok": True, "started": self.started.isoformat(), "last_step": None}
         self._dashboard: dict = {"mode": "live", "heartbeat": self._snapshot, "accounts": [], "sleeves": [],
                                  "trades": [], "events": [], "equity": [], "benchmark": [], "trend_start": 0}
-        self.commands: queue.Queue = queue.Queue()   # ("kill", reason) from the dashboard
+        self.commands: queue.Queue = queue.Queue()   # (action, reason) from the dashboard
+        self.broker_sync = broker_sync                # AlpacaSync or None
+        self.journal = next(iter(day_gateways.values())).journal if day_gateways else (
+            runners[0].gw.journal if runners else None)
 
     # --- helpers -------------------------------------------------------------
     def _problem(self, key: str, text: str) -> None:
         self.errors += 1
+        self.warnings.append({"ts": datetime.now(timezone.utc).isoformat(), "text": text})
+        del self.warnings[:-20]
         self.log(f"WARN {text}")
         self.notifier.send(f"tradebot: {text}", key=key)
+
+    # --- pause / resume ---------------------------------------------------------
+    def paused(self) -> str | None:
+        """Pause reason, or None. Stored in the journal, so a restart stays paused."""
+        if self.journal is None:
+            return None
+        for e in self.journal.events("daemon", limit=200):
+            if e["kind"] == "pause":
+                return json.loads(e["detail"] or "{}").get("reason") or "paused"
+            if e["kind"] == "resume":
+                return None
+        return None
+
+    def set_paused(self, on: bool, reason: str, now: datetime) -> str:
+        if self.journal is None or bool(self.paused()) == on:
+            return f"already {'paused' if on else 'running'}"
+        self.journal.log_event("daemon", "pause" if on else "resume", None, {"reason": reason}, ts=now)
+        msg = (f"PAUSED: {reason}. No new trades; stops are still watched." if on else f"RESUMED: {reason}")
+        self.notifier.send(f"tradebot: {msg}", key=f"pause-{on}")
+        return msg
 
     def dashboard_state(self) -> dict:
         """Thread-safe: the dashboard data built by the main loop at the last step."""
@@ -162,6 +197,10 @@ class Daemon:
                     gw.kill(arg, now)
                 out.append(f"KILL SWITCH from dashboard: {arg}")
                 self.notifier.send(f"tradebot: kill switch from dashboard ({arg})", key="dash-kill")
+            elif kind in ("pause", "resume"):
+                out.append(self.set_paused(kind == "pause", arg, now))
+            elif kind == "sync" and self.broker_sync is not None:
+                self.broker_sync._last = -1e18   # run the Alpaca check on this step
 
     def _build_dashboard(self, now: datetime) -> None:
         closes, prices = {}, {}
@@ -171,8 +210,12 @@ class Daemon:
                 q = self.guard._s.get(f"{sym}:quote")
                 if q and q.last_good:
                     prices[sym] = q.last_good
-        self._dashboard = dashboard_snapshot(self.day_gateways, self.runners, closes, prices, now=now,
-                                             heartbeat=self._snapshot)
+        snap = dashboard_snapshot(self.day_gateways, self.runners, closes, prices, now=now,
+                                  heartbeat=self._snapshot)
+        snap["paused"] = self.paused()
+        snap["warnings"] = list(reversed(self.warnings))
+        snap["broker"] = dict(self.broker_sync.state) if self.broker_sync is not None else {"enabled": False}
+        self._dashboard = snap
 
     def snapshot(self) -> dict:
         """Thread-safe status for the webhook's /health (built by the main loop each step)."""
@@ -183,7 +226,7 @@ class Daemon:
         return {
             "ok": True, "started": self.started.isoformat(),
             "last_step": self.last_step.isoformat() if self.last_step else None,
-            "errors": self.errors, "queued_alerts": self.alerts.qsize(),
+            "errors": self.errors, "queued_alerts": self.alerts.qsize(), "paused": self.paused(),
             "trend_positions": {r.gw.account: [t["symbol"] for t in r.gw.journal.open_trades(r.gw.account)]
                                 for r in self.runners},
         }
@@ -197,6 +240,9 @@ class Daemon:
             except queue.Empty:
                 return out
             gw = self.day_gateways.get(sig.asset_class)
+            if self.paused():
+                out.append(f"alert {sig.symbol} {sig.setup}: ignored, bot is paused")
+                continue
             if gw is None:
                 out.append(f"{sig.symbol}: no {sig.asset_class.value} account configured")
                 continue
@@ -226,6 +272,8 @@ class Daemon:
 
     def decide_due(self, runner: TrendRunner, now: datetime) -> list[str]:
         out = []
+        if self.paused():
+            return out   # decisions resume (and catch up) after resume
         for sym, sleeve in runner.sleeves.items():
             ac = sleeve.asset_class
             session = decision_session(ac, now)
@@ -265,6 +313,12 @@ class Daemon:
             out += self.drain_alerts(now)
         except Exception as e:  # never let one bad alert stop the loop
             self._problem("alerts", f"alert handling failed: {e!r}")
+        if self.broker_sync is not None and self.broker_sync.due():
+            try:
+                for msg in self.broker_sync.run(now):
+                    self._problem(f"broker-{msg[:40]}", msg)
+            except Exception as e:
+                self._problem("broker-sync", f"Alpaca sync failed: {e!r}")
         for r in self.runners:
             for part in (self.watch_stops, self.decide_due):
                 try:

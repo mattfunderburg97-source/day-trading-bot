@@ -157,12 +157,15 @@ class WebhookServer:
                 if not secret or not hmac.compare_digest(str(payload.get("secret", "")).encode(), secret.encode()):
                     log_fn("dashboard kill rejected: bad secret")
                     return self._send(401, {"error": "unauthorized"})
-                reason = str(payload.get("reason") or "dashboard kill switch")[:100]
-                commands.put(("kill", reason))
-                self._send(202, {"status": "kill switch queued"})
+                action = "kill" if self.path == "/api/kill" else str(payload.get("action", ""))
+                if action not in ("kill", "pause", "resume", "sync"):
+                    return self._send(400, {"error": "action must be kill, pause, resume or sync"})
+                reason = str(payload.get("reason") or f"dashboard {action}")[:100]
+                commands.put((action, reason))
+                self._send(202, {"status": f"{action} queued"})
 
             def do_POST(self):
-                if self.path == "/api/kill" and commands is not None:
+                if self.path in ("/api/kill", "/api/command") and commands is not None:
                     return self._kill()
                 if self.path != "/webhook":
                     return self._send(404, {"error": "not found"})

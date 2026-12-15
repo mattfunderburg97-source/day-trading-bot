@@ -70,6 +70,11 @@ def test_server_routes_and_kill_endpoint():
         assert post("/api/kill", {"secret": "wrong"}) == 401 and cmds.empty()
         assert post("/api/kill", {"secret": SECRET, "reason": "tilted"}) == 202
         assert cmds.get_nowait() == ("kill", "tilted")
+        for action in ("pause", "resume", "sync", "kill"):
+            assert post("/api/command", {"secret": SECRET, "action": action, "reason": "r"}) == 202
+            assert cmds.get_nowait() == (action, "r")
+        assert post("/api/command", {"secret": SECRET, "action": "buy"}) == 400 and cmds.empty()
+        assert post("/api/command", {"secret": "wrong", "action": "pause"}) == 401 and cmds.empty()
     finally:
         srv.stop()
 
