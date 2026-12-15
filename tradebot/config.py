@@ -16,6 +16,10 @@ from .models import AssetClass
 # not enough on its own: no live adapter exists in this version.
 LIVE_TRADING_ENABLED = False
 
+# Setups that hold for days or weeks: no 2R partial, no final target, no end-of-day flatten.
+# They still have a hard stop and obey the kill switch.
+SWING_SETUPS = frozenset({"D: Daily trend"})
+
 CRYPTO_UNIVERSE = {"BTC-USD", "ETH-USD", "SOL-USD", "BTC-USDC", "ETH-USDC", "SOL-USDC"}
 
 
@@ -45,6 +49,31 @@ class RiskConfig:
     crypto_universe: frozenset = frozenset(CRYPTO_UNIVERSE)
     # Optional crypto session window in ET ("HH:MM", "HH:MM"); None = any time.
     crypto_window_et: tuple | None = None
+
+
+@dataclass(frozen=True)
+class TrendRiskConfig:
+    """Limits for Setup D, the daily trend sleeves (see docs/research/RESEARCH.md).
+
+    These run on their own paper accounts ("trend-crypto", "trend-stock") so their
+    week-long holds never use up the day-trading account's positions or limits.
+    """
+    universe: frozenset = frozenset({"BTC-USD", "ETH-USD", "SPY"})
+    # A trend sleeve may put at most this share of its account in one symbol.
+    max_position_pct: float = 1.0
+    max_open_positions: int = 3
+    # Wide disaster stop, as a fraction below entry. Trend exits normally come from the signal.
+    disaster_stop_pct: dict = field(
+        default_factory=lambda: {AssetClass.STOCK: 0.12, AssetClass.CRYPTO: 0.25}
+    )
+    daily_loss_limit: float = 0.06
+    # Research: trend sleeves still drew down ~25-55% per symbol since 2019 (ETH worst), so this is a
+    # circuit breaker for "something is broken", not a normal-weather limit. Reset: tradebot resume.
+    max_drawdown: float = 0.40
+    crypto_fee_rate: float = 0.005
+    stock_fee_rate: float = 0.0
+    # Only trade when the target weight moves by at least this much (avoids churn on tiny changes).
+    min_trade_pct: float = 0.05
 
 
 def load_dotenv(path: str | os.PathLike = ".env") -> None:

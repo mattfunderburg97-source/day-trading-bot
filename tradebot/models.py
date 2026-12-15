@@ -39,6 +39,8 @@ class Signal:
     time_stop_hours: float | None = None
     exit_by_et: str | None = None  # "HH:MM" ET hard exit for stock setups
     side: str = "BUY"
+    # Swing sleeves (Setup D) size by dollars of exposure, not by the stop distance.
+    target_notional: float | None = None
 
     @property
     def risk_per_unit(self) -> float:

@@ -3,8 +3,11 @@
 A **paper trading** bot that turns the *Day Trading Rulebook v0.1* into code:
 
 - **Scanner** for the three allowed setups: A) Opening range breakout (stocks), B) VWAP pullback (stocks + crypto), C) Range support bounce (crypto).
+- **Setup D: Daily trend** sleeves (BTC, ETH, SPY) on their own paper accounts, using the rules that held up out-of-sample in [`docs/research/RESEARCH.md`](docs/research/RESEARCH.md) (2023–2026: Sharpe 1.18, max drawdown 11%, vs buy-and-hold 0.60 / 36%; read the caveats there).
+- **24/7 daemon** (`tradebot daemon`): trend decisions on schedule, stop watching, TradingView alerts through a webhook, phone alerts, heartbeat file.
+- **Research toolkit** (`tradebot/research/`): causal signals, a cost-aware daily backtester and out-of-sample studies on the price history in `data/history/`.
 - **Order gateway** that is the only path to a broker. Every idea, whether from the scanner, Claude, or Matthew, goes through hard risk checks: PASS or BLOCK, with reasons written to the journal.
-- **Broker adapters:** a local paper simulator, a **Webull sandbox** adapter (locked to test hosts), and a **Coinbase** adapter that is read-only plus dry-run.
+- **Broker adapters:** a local paper simulator, an **Alpaca paper** adapter (locked to `paper-api.alpaca.markets`), a **Webull sandbox** adapter (locked to test hosts), and a **Coinbase** adapter that is read-only plus dry-run.
 - **Trade journal** (SQLite) with the rulebook's columns, R-multiples, per-setup expectancy, CSV export, and a command for logging trades you place by hand.
 
 > **No live trading in this version.** `LIVE_TRADING_ENABLED = False`, the gateway refuses any broker that is not paper/sandbox/dry-run, the Webull adapter refuses non-test endpoints, and the Coinbase adapter has no live order path at all. Claude never holds keys: they live in a `.env` on your machine.
@@ -18,7 +21,7 @@ git clone <this repo> && cd day-trading-bot
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev,stocks]"         # add ,webull and/or ,coinbase when you set those up
 cp .env.example .env                   # then edit .env on your machine only
-pytest                                 # 66 tests
+pytest                                 # 123 tests, all offline
 ```
 
 Python 3.10+. The core has no dependencies; extras pull in yfinance (stock bars), the Webull SDK, and the Coinbase SDK.
@@ -38,6 +41,12 @@ tradebot journal stats                    # win rate, avg win/loss in R, expecta
 tradebot journal events                   # audit log: every PASS/BLOCK/entry/exit/stop move/kill
 tradebot journal export trades.csv
 tradebot backtest bars.csv --symbol ETH-USD --asset crypto   # 5-minute CSV: ts,open,high,low,close,volume
+tradebot trend --live                     # Setup D: each sleeve's target, position, sleeve equity, limits
+tradebot daemon                           # 24/7: trend sleeves + webhook on 127.0.0.1:8787 + alerts (paper)
+tradebot daemon --broker alpaca           # same, trend orders go to your Alpaca PAPER account
+tradebot resume --account trend-crypto --reason "reviewed journal"   # after a drawdown halt
+tradebot research                         # re-run the out-of-sample study -> docs/research/results.md
+tradebot alpaca-check                     # tests your Alpaca paper keys (account status, buying power)
 tradebot webull-check                     # tests your Webull sandbox keys (lists accounts)
 tradebot coinbase-balances                # read-only, with a VIEW-only key
 ```
@@ -55,7 +64,7 @@ Log every trade you take yourself with `tradebot journal add`. It goes into the 
 | Stop | must exist and sit below entry (long-only) | BLOCK |
 | Reward:risk | final target ≥ 2R, **and ≥ 2R after round-trip fees** | BLOCK |
 | Universe | stocks $10–$300; crypto BTC/ETH/SOL vs USD/USDC | BLOCK |
-| Session | stock entries 9:45–15:30 ET weekdays; ORB exits by 11:30; flatten 15:55 | BLOCK / exit |
+| Session | stock entries 9:45–15:30 ET on NYSE trading days; ORB exits by 11:30; flatten 15:55. On 1pm early-close days every time moves 3 hours earlier (12:30 last entry, 12:55 flatten); holidays are closed | BLOCK / exit |
 | Trades per day | 4 | BLOCK |
 | Losing trades per day | 3 | BLOCK + kill switch |
 | Daily loss | 1.5% of start-of-day equity | BLOCK + kill switch |
@@ -65,6 +74,19 @@ Log every trade you take yourself with `tradebot journal add`. It goes into the 
 | Tilt check | 2 losses in a row → 15-minute pause | BLOCK until it passes |
 | Stops | can only be tightened, never widened | error |
 
+**Setup D (daily trend) has its own rules** (`TrendRiskManager`, `TrendRiskConfig`), because 2R targets and a 15:55 flatten don't fit a position held for weeks. It trades on separate journal accounts (`trend-crypto`, `trend-stock`), so it never uses up the day-trading accounts' trades, positions or loss limits:
+
+| Rule | Default |
+|---|---|
+| Universe | BTC-USD, ETH-USD, SPY; long only; no leverage |
+| Sizing | target weight from the signal × sleeve allocation × account equity, compounded by the sleeve's own P&L |
+| Trades | only when the target weight moves ≥ 5 points (no churn on price drift) |
+| Disaster stop | 25% crypto / 12% SPY below entry; after a stop-out, wait for the signal to reset |
+| Daily loss | 6% → kill switch |
+| Drawdown | 40% → halted until `tradebot resume` after a human review |
+| Kill switch | `tradebot kill` covers all four accounts |
+| Timing | crypto just after the 00:05 UTC daily close; SPY 10 min before the close (13:00 closes included) |
+
 Position management: half off at 2R and stop to entry, rest at the setup's final target; 8-hour time stop for setup C. When one bar touches both stop and target, the simulator assumes the stop (pessimistic). Limits are rebuilt from the journal at startup, so restarting the bot does not reset the day.
 
 ## Setting up the broker keys (you do this; never paste keys into chat)
@@ -73,6 +95,27 @@ Position management: half off at 2R and stop to entry, rest at the setup's final
 1. Apply for OpenAPI access in your Webull account ([developer.webull.com](https://developer.webull.com/apis/docs)) and create a **test environment** app key and secret.
 2. Put them in `.env` as `WEBULL_APP_KEY` / `WEBULL_APP_SECRET`, set `WEBULL_ENDPOINT` to the sandbox/test host from the portal (it must contain `sandbox`, `uat` or `test`, or the bot refuses it), then run `pip install -e ".[webull]"` and `tradebot webull-check`.
 3. Put the returned paper `account_id` in `WEBULL_ACCOUNT_ID`.
+
+**Alpaca (paper):**
+1. Log in at [app.alpaca.markets](https://app.alpaca.markets) and switch to your **Paper** account (account menu, top left).
+2. On the paper dashboard, find **API Keys** and click **Generate New Keys**. Copy the Key ID and Secret now; the secret is shown once.
+3. Put them in `.env` as `APCA_API_KEY_ID` / `APCA_API_SECRET_KEY` and run `tradebot alpaca-check`.
+4. To send trend orders there: `tradebot daemon --broker alpaca`, or set `TRADEBOT_TREND_BROKER=alpaca`.
+
+The adapter refuses any host except `paper-api.alpaca.markets`. Stock entries also place a resting stop order at Alpaca as a backup to the bot's own stop checks.
+
+**TradingView alerts:** set `WEBHOOK_SECRET` (16+ random characters) in `.env`, run `tradebot daemon`, and expose port 8787 through a tunnel (for example Cloudflare Tunnel); TradingView only posts to public HTTPS URLs. Alert message:
+
+```json
+{"secret": "<WEBHOOK_SECRET>", "id": "{{timenow}}-{{ticker}}", "symbol": "BTC-USD",
+ "setup": "breakout", "entry": 64000, "stop": 63000, "target": 66500}
+```
+
+Every alert goes through the full rulebook risk check (stop, 2R after fees, limits, session). Duplicates by `id` are ignored, and requests are rate-limited.
+
+**Phone alerts:** set `NOTIFY_URL` to `https://ntfy.sh/<random-topic>` (install the ntfy app and subscribe) or a Discord webhook URL.
+
+**Running 24/7 on your laptop:** `python deploy/run_forever.py` restarts the daemon after a crash. Make it start at boot with Windows Task Scheduler ("At startup"), launchd on macOS, or `deploy/tradebot.service` on Linux. Turn off sleep while plugged in. `heartbeat.json` shows the last loop time.
 
 **Coinbase (optional, read-only):** create a CDP API key on Coinbase Developer Platform with **View** permission only (no Trade, never Transfer), put it in `COINBASE_API_KEY` / `COINBASE_API_SECRET`, `pip install -e ".[coinbase]"`, then `tradebot coinbase-balances`. Crypto market data needs no key: it uses Coinbase's public candles endpoint.
 
@@ -84,22 +127,34 @@ tradebot/
   models.py         Bar, Signal, OrderPlan, Decision, Fill
   indicators.py     EMA, session VWAP, resampling, ET helpers
   setups/           orb.py, vwap_pullback.py, range_bounce.py
-  risk.py           AccountState (rebuilt from journal) + RiskManager (PASS/BLOCK + sizing)
-  gateway.py        submit -> risk -> approval -> broker -> journal; exits, stop moves, kill switch
-  brokers/          paper.py, webull_sandbox.py, coinbase.py
+  risk.py           AccountState (rebuilt from journal) + RiskManager (PASS/BLOCK + sizing) + TrendRiskManager
+  gateway.py        submit -> risk -> approval -> broker -> journal; exits, stop moves, kill switch,
+                    swing trades (scale_in / reduce), alert hook, drawdown resume
+  trend.py          Setup D sleeves: signal -> target weight -> trades through the gateway
+  daemon.py         the 24/7 loop (trend decisions, stop watch, webhook queue, heartbeat)
+  webhook.py        TradingView webhook: secret, rate limit, duplicate ids, /health
+  market_hours.py   NYSE holidays and early closes, computed by rule
+  guards.py         bad-tick / spike filter;  notify.py  phone alerts (ntfy / Discord)
+  research/         signals.py, backtest.py, research.py, portfolio_study.py
+  brokers/          paper.py, alpaca_paper.py, webull_sandbox.py, coinbase.py
   data/             coinbase_public.py (no key), stocks.py (yfinance), csv_source.py
   journal.py        SQLite trades + audit events, stats, CSV export
   engine.py, cli.py
-tests/              66 tests, all offline
+data/history/       daily prices for research and to seed the trend sleeves (BTC, ETH, SPY, AAPL)
+docs/research/      RESEARCH.md (method, results, caveats) and results.md
+deploy/             run_forever.py (restart on crash), tradebot.service (Linux)
+tests/              123 tests, all offline
 ```
 
 ## Known limits of v0.1 (read before trusting it)
 
-- **Not yet run against real APIs.** The Coinbase public candles parser and the Webull adapter are tested with fakes built from the published docs. The first `tradebot scan crypto` and `tradebot webull-check` on your machine are the real test; small fixes are likely.
+- **Partly run against real APIs.** Coinbase public daily candles and Yahoo daily prices were pulled live on 2026-12-15 and drive `tradebot trend --live` and `tradebot daemon`. The Alpaca and Webull adapters are tested with fakes built from the published docs. The first `tradebot scan crypto` and `tradebot webull-check` on your machine are the real test; small fixes are likely.
 - **Webull sandbox fills are asynchronous.** The journal records the order at its limit price; it does not yet reconcile against the actual sandbox fill.
 - **Stock data** comes from yfinance (free, delayed, unofficial). ORB's "pre-market volume well above normal" check is not implemented (needs pre-market data); the 2% gap check is.
 - **No news calendar** yet, so the "no entries 5 minutes around CPI/FOMC" rule is on you.
 - **Fees matter a lot on crypto.** At Coinbase's intro 0.50%/side, a 2R move on a 0.3% stop loses money after fees. The fee-adjusted 2R rule blocks those trades, so on 5-minute crypto charts most VWAP pullbacks will be skips. That is the rule working, not a bug. Lower fee tiers or wider-stop setups (like C) are where crypto trades can pass.
+
+- **Setup D's history is short.** The out-of-sample test covers May 2023 – Dec 2026 with 10–30 trades per market, and the crypto rule family was picked after seeing results. Forward paper trading is the real test. Stock prices for the SPY decision come from yfinance (delayed ~15 min).
 
 ## Roadmap
 

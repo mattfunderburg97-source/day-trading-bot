@@ -1,0 +1,169 @@
+"""TradingView alert webhook + health check.
+
+An alert becomes a normal trade idea: it goes through the same RiskManager as the scanner,
+so it needs a stop and a 2R target and must pass every rulebook limit. The webhook never
+places an order itself. It only queues the idea for the daemon's main loop, which owns the
+journal (sqlite connections stay on one thread).
+
+TradingView alert message (JSON), for example:
+    {"secret": "<WEBHOOK_SECRET>", "id": "{{timenow}}-{{ticker}}", "symbol": "BTC-USD",
+     "setup": "TV: breakout", "entry": 64000, "stop": 63000, "target": 66500}
+Optional: "time_stop_hours": 4, "exit_by_et": "11:30".
+Duplicates with the same "id" are ignored (TradingView can retry).
+
+Protections: secret check (constant time), 10 KB body limit, per-minute rate limit,
+duplicate-id suppression, numeric sanity checks.
+
+TradingView only posts to public HTTPS URLs on ports 80/443, so on a laptop you need a
+tunnel (for example Cloudflare Tunnel) pointing at this server.
+"""
+from __future__ import annotations
+
+import hmac
+import json
+import math
+import queue
+import re
+import threading
+import time
+from collections import OrderedDict, deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Callable
+
+from .config import CRYPTO_UNIVERSE
+from .models import AssetClass, Signal
+
+MAX_BODY = 10_000
+_SYMBOL = re.compile(r"^[A-Z0-9.\-]{1,15}$")
+_HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+def _num(payload: dict, key: str, required: bool = True) -> float | None:
+    v = payload.get(key)
+    if v in (None, ""):
+        if required:
+            raise ValueError(f"{key} is required")
+        return None
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        raise ValueError(f"{key} must be a number") from None
+    if not math.isfinite(x) or x <= 0:
+        raise ValueError(f"{key} must be a positive number")
+    return x
+
+
+def parse_alert(payload: dict, secret: str, crypto_universe=CRYPTO_UNIVERSE) -> tuple[Signal, str | None]:
+    """Validate an incoming alert. Returns (signal, alert id). Raises PermissionError / ValueError."""
+    if not secret:
+        raise ValueError("webhook secret is not configured")
+    if not hmac.compare_digest(str(payload.get("secret", "")).encode(), secret.encode()):
+        raise PermissionError("bad secret")
+    symbol = str(payload.get("symbol", "")).upper().strip()
+    if not _SYMBOL.match(symbol):
+        raise ValueError("bad symbol")
+    side = str(payload.get("side", "buy")).lower()
+    if side != "buy":
+        raise ValueError("long-only: side must be buy")
+    asset = AssetClass.CRYPTO if symbol in {s.upper() for s in crypto_universe} else AssetClass.STOCK
+    entry, stop, target = _num(payload, "entry"), _num(payload, "stop"), _num(payload, "target")
+    tsh = _num(payload, "time_stop_hours", required=False)
+    exit_by = payload.get("exit_by_et")
+    if exit_by is not None and not _HHMM.match(str(exit_by)):
+        raise ValueError("exit_by_et must be HH:MM")
+    setup = str(payload.get("setup") or "TV: alert")[:40]
+    if not setup.startswith("TV:"):
+        setup = "TV: " + setup
+    alert_id = payload.get("id")
+    alert_id = str(alert_id)[:100] if alert_id not in (None, "") else None
+    sig = Signal(symbol, asset, setup, entry=entry, stop=stop, target2=target, time_stop_hours=tsh,
+                 exit_by_et=str(exit_by) if exit_by else None, reason=f"TradingView alert {alert_id or ''}".strip())
+    return sig, alert_id
+
+
+class Gate:
+    """Rate limit + duplicate suppression, shared by all request threads."""
+
+    def __init__(self, max_per_minute: int = 30, remember: int = 1000):
+        self.max_per_minute = max_per_minute
+        self._times: deque = deque()
+        self._seen: OrderedDict = OrderedDict()
+        self._remember = remember
+        self._lock = threading.Lock()
+
+    def allow(self, alert_id: str | None, now: float | None = None) -> tuple[bool, str]:
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            while self._times and now - self._times[0] > 60:
+                self._times.popleft()
+            if len(self._times) >= self.max_per_minute:
+                return False, "rate limit"
+            if alert_id is not None:
+                if alert_id in self._seen:
+                    return False, "duplicate"
+                self._seen[alert_id] = True
+                if len(self._seen) > self._remember:
+                    self._seen.popitem(last=False)
+            self._times.append(now)
+            return True, ""
+
+
+class WebhookServer:
+    """POST /webhook queues Signals; GET /health returns status_fn() as JSON."""
+
+    def __init__(self, host: str, port: int, secret: str, signals: queue.Queue,
+                 status_fn: Callable[[], dict], log_fn: Callable[[str], None] = print,
+                 max_per_minute: int = 30):
+        gate = Gate(max_per_minute)
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):  # quiet; the daemon logs to the journal
+                pass
+
+            def _send(self, code: int, body: dict):
+                data = json.dumps(body, default=str).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                if self.path == "/health":
+                    return self._send(200, status_fn())
+                self._send(404, {"error": "not found"})
+
+            def do_POST(self):
+                if self.path != "/webhook":
+                    return self._send(404, {"error": "not found"})
+                try:
+                    length = int(self.headers.get("Content-Length", 0))
+                    if length <= 0 or length > MAX_BODY:
+                        raise ValueError("bad body size")
+                    payload = json.loads(self.rfile.read(length))
+                    if not isinstance(payload, dict):
+                        raise ValueError("body must be a JSON object")
+                    sig, alert_id = parse_alert(payload, secret)
+                except PermissionError:
+                    log_fn("webhook rejected: bad secret")
+                    return self._send(401, {"error": "unauthorized"})
+                except (ValueError, json.JSONDecodeError) as e:
+                    log_fn(f"webhook rejected: {e}")
+                    return self._send(400, {"error": str(e)})
+                ok, why = gate.allow(alert_id)
+                if not ok:
+                    log_fn(f"webhook ignored ({why}): {sig.symbol} id={alert_id}")
+                    return self._send(429 if why == "rate limit" else 200, {"status": why})
+                signals.put(sig)
+                self._send(202, {"status": "queued for risk check"})
+
+        self.httpd = ThreadingHTTPServer((host, port), Handler)
+        self.port = self.httpd.server_address[1]
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+
+    def start(self) -> None:
+        self.thread.start()
+
+    def stop(self) -> None:
+        self.httpd.shutdown()
+        self.httpd.server_close()

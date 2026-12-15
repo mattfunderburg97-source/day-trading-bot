@@ -15,7 +15,7 @@ from .engine import bar_close, scan_crypto, scan_stock, trade_card
 from .gateway import OrderGateway
 from .journal import MISTAKE_TAGS, Journal
 from .models import AssetClass, OrderPlan
-from .risk import RiskManager
+from .risk import RiskManager, TrendRiskManager
 
 CRYPTO_DEFAULT = ["BTC-USD", "ETH-USD", "SOL-USD"]
 
@@ -59,6 +59,41 @@ def _gateway(asset: AssetClass, broker_name: str, auto: bool, j: Journal) -> Ord
 
 
 # --- commands ---------------------------------------------------------------
+TREND_ACCOUNTS = {"trend-crypto": (AssetClass.CRYPTO, "TREND_CRYPTO_PAPER_EQUITY", 4000.0),
+                  "trend-stock": (AssetClass.STOCK, "TREND_STOCK_PAPER_EQUITY", 6000.0)}
+
+
+def _notifier():
+    from .notify import Notifier
+    return Notifier(os.environ.get("NOTIFY_URL", ""))
+
+
+def _trend_broker(account: str, asset: AssetClass, risk, broker_name: str):
+    if broker_name == "alpaca":
+        from .brokers.alpaca_paper import AlpacaPaperBroker
+        return AlpacaPaperBroker(f"{account}-alpaca")
+    return PaperBroker(f"{account}-paper", fee_rate=risk.fee_rate(asset))
+
+
+def _trend_runners(j: Journal, alert=None, broker_name: str | None = None):
+    """One paper account per market for Setup D, each with its own gateway and limits.
+
+    broker: "paper" (local simulation, default) or "alpaca" (Alpaca PAPER account);
+    set TRADEBOT_TREND_BROKER in .env or pass --broker.
+    """
+    broker_name = broker_name or os.environ.get("TRADEBOT_TREND_BROKER", "paper")
+    from .trend import DEFAULT_SLEEVES, TrendRunner
+    runners = []
+    for account, sleeves in DEFAULT_SLEEVES.items():
+        asset, env, default = TREND_ACCOUNTS[account]
+        risk = TrendRiskManager()
+        broker = _trend_broker(account, asset, risk, broker_name)
+        gw = OrderGateway(account, asset, broker, j, env_float(env, default), risk,
+                          who="trend runner", alert=alert)
+        runners.append(TrendRunner(gw, sleeves))
+    return runners
+
+
 def cmd_scan(a) -> int:
     j = _journal()
     if a.market == "crypto":
@@ -208,13 +243,128 @@ def cmd_kill(a) -> int:
     j = _journal()
     for asset in (AssetClass.STOCK, AssetClass.CRYPTO):
         _gateway(asset, "paper", True, j).kill(a.reason)
-    print("kill switch on for today (both accounts). Close open paper positions with your next run.")
+    for r in _trend_runners(j, broker_name="paper"):
+        r.gw.kill(a.reason)
+    print("kill switch on for today (all accounts). Open paper positions are closed on their next bar "
+          "or daemon step.")
+    return 0
+
+
+def cmd_resume(a) -> int:
+    j = _journal()
+    gws = {r.gw.account: r.gw for r in _trend_runners(j, broker_name="paper")}
+    for asset in (AssetClass.STOCK, AssetClass.CRYPTO):
+        gw = _gateway(asset, "paper", True, j)
+        gws[gw.account] = gw
+    if a.account not in gws:
+        print(f"unknown account {a.account!r}; choose from {sorted(gws)}")
+        return 2
+    gws[a.account].resume_after_drawdown(a.reason)
+    print(f"{a.account}: drawdown peak restarts from today's equity. Rulebook: restart at half size.")
+    return 0
+
+
+def cmd_trend(a) -> int:
+    from .daemon import DailyHistory, LiveMarketData
+    j = _journal()
+    runners = _trend_runners(j, broker_name="paper")   # status only: never needs broker keys
+    hist = DailyHistory(LiveMarketData() if a.live else _NoData())
+    now = datetime.now(timezone.utc)
+    print(f"{'account':13} {'symbol':8} {'rule':40} {'target':>6} {'qty':>12} {'price':>11} {'sleeve $':>10} stop")
+    for r in runners:
+        closes, prices = {}, {}
+        for sym, sl in r.sleeves.items():
+            if a.live:
+                try:
+                    hist.refresh(sym, sl.asset_class, force=True)
+                except Exception as e:
+                    print(f"  {sym}: live data unavailable ({e}); using saved history")
+            closes[sym] = hist.closes_through(sym, "9999")
+        for row in r.status(closes, prices):
+            print(f"{row['account']:13} {row['symbol']:8} {row['rule']:40} {row['target'] or 0:6.2f} "
+                  f"{row['qty']:12g} {row['price']:11,.2f} {row['sleeve_equity'] or 0:10,.2f} {row['stop'] or '-'}")
+        s = r.gw.state(now)
+        blocks = r.gw.risk.account_blocks(s, now)
+        print(f"{'':13} " + ("CAN TRADE" if not blocks else "BLOCKED: " + "; ".join(blocks)))
+    print("history ends: " + ", ".join(f"{sym} {hist.last_date(sym)}" for r in runners for sym in r.sleeves))
+    return 0
+
+
+class _NoData:
+    def daily_closes(self, symbol, asset_class):
+        return []
+
+    def quote(self, symbol, asset_class):
+        raise RuntimeError("offline")
+
+
+def cmd_research(a) -> int:
+    from .research import portfolio_study, research
+    research.main()
+    print()
+    portfolio_study.main()
+    return 0
+
+
+def cmd_daemon(a) -> int:
+    import queue
+    import signal as _signal
+
+    from .daemon import Daemon, LiveMarketData
+    from .webhook import WebhookServer
+
+    j = _journal()
+    notifier = _notifier()
+    alerts: queue.Queue = queue.Queue()
+    day = {}
+    for asset in (AssetClass.STOCK, AssetClass.CRYPTO):
+        gw = _gateway(asset, "paper", True, j)
+        gw.alert = lambda text: notifier.send(text, key=None)
+        day[asset] = gw
+    runners = _trend_runners(j, alert=lambda text: notifier.send(text, key=None), broker_name=a.broker)
+    d = Daemon(day, runners, LiveMarketData(), notifier, alerts=alerts, heartbeat_path=a.heartbeat)
+    server = None
+    secret = os.environ.get("WEBHOOK_SECRET", "")
+    if a.port:
+        if len(secret) < 16:
+            print("WEBHOOK_SECRET missing or shorter than 16 characters: webhook disabled")
+        else:
+            server = WebhookServer(a.host, a.port, secret, alerts, d.snapshot)
+            server.start()
+            print(f"webhook listening on http://{a.host}:{server.port}/webhook (health: /health)")
+    stopping = []
+    _signal.signal(_signal.SIGTERM, lambda *_: stopping.append(1))
+    print(f"daemon running (paper). Trend accounts: {[r.gw.account for r in runners]}. "
+          f"Alerts: {'on' if notifier.enabled else 'off (set NOTIFY_URL)'}. Ctrl-C to stop.")
+    try:
+        if a.once:
+            d.step()
+        else:
+            d.run_forever(a.interval, stop=lambda: bool(stopping))
+    finally:
+        if server:
+            server.stop()
+        notifier.send("tradebot daemon stopped", key="stop", wait=True)
     return 0
 
 
 def cmd_webull_check(a) -> int:
     from .brokers.webull_sandbox import WebullSandboxBroker
     print(WebullSandboxBroker().accounts())
+    return 0
+
+
+def cmd_alpaca_check(a) -> int:
+    from .brokers.alpaca_paper import AlpacaPaperBroker
+    acct = AlpacaPaperBroker().account()
+    for k in ("status", "account_number", "currency", "cash", "buying_power", "equity", "crypto_status",
+              "trading_blocked", "pattern_day_trader"):
+        if k in acct:
+            v = acct[k]
+            if k == "account_number":
+                v = "..." + str(v)[-4:]
+            print(f"{k:20} {v}")
+    print("Connected to Alpaca PAPER trading.")
     return 0
 
 
@@ -281,8 +431,29 @@ def build_parser() -> argparse.ArgumentParser:
     k = sub.add_parser("kill", help="kill switch: no new entries today")
     k.add_argument("--reason", default="manual kill")
     k.set_defaults(fn=cmd_kill)
+    rs = sub.add_parser("resume", help="after a drawdown halt and a journal review: restart the peak")
+    rs.add_argument("--account", required=True)
+    rs.add_argument("--reason", required=True)
+    rs.set_defaults(fn=cmd_resume)
+    t = sub.add_parser("trend", help="Setup D daily trend sleeves: targets, positions, limits")
+    t.add_argument("--live", action="store_true", help="refresh daily data from the internet first")
+    t.set_defaults(fn=cmd_trend)
+    rr = sub.add_parser("research", help="re-run the out-of-sample strategy research on data/history")
+    rr.set_defaults(fn=cmd_research)
+    dm = sub.add_parser("daemon", help="24/7 loop: trend sleeves + TradingView webhook + alerts (paper)")
+    dm.add_argument("--interval", type=float, default=30.0)
+    dm.add_argument("--host", default="127.0.0.1")
+    dm.add_argument("--port", type=int, default=8787, help="webhook port; 0 disables the webhook")
+    dm.add_argument("--heartbeat", default="heartbeat.json")
+    dm.add_argument("--once", action="store_true", help="one step, then exit (for testing)")
+    dm.add_argument("--broker", choices=["paper", "alpaca"], default=None,
+                    help="trend accounts: local paper sim or your Alpaca paper account "
+                         "(default: TRADEBOT_TREND_BROKER or paper)")
+    dm.set_defaults(fn=cmd_daemon)
     w = sub.add_parser("webull-check", help="list Webull sandbox accounts (tests your keys)")
     w.set_defaults(fn=cmd_webull_check)
+    al = sub.add_parser("alpaca-check", help="show your Alpaca PAPER account (tests your keys)")
+    al.set_defaults(fn=cmd_alpaca_check)
     c = sub.add_parser("coinbase-balances", help="read-only Coinbase balances (VIEW key)")
     c.set_defaults(fn=cmd_coinbase_balances)
     return p

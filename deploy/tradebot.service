@@ -1,0 +1,15 @@
+# Linux systemd unit. Edit the paths, then:
+#   sudo cp deploy/tradebot.service /etc/systemd/system/ && sudo systemctl enable --now tradebot
+[Unit]
+Description=tradebot daemon (paper)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/path/to/day-trading-bot
+ExecStart=/usr/bin/python3 -m tradebot daemon
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

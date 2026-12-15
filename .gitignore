@@ -8,3 +8,6 @@ __pycache__/
 dist/
 *.egg-info/
 journal_export*.csv
+heartbeat.json
+heartbeat.tmp
+supervisor.log

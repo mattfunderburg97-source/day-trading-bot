@@ -3,6 +3,8 @@
 idea (scanner / Claude / Matthew) -> RiskManager PASS/BLOCK -> optional human approval
 -> broker (paper/sandbox/dry-run only) -> journal. Then it manages the position:
 stop, half off at 2R with stop to entry, final target, time stops, flatten.
+Swing setups (config.SWING_SETUPS, e.g. "D: Daily trend") keep only the stop, time stop
+and kill switch: no partials, no targets, no end-of-day flatten, and they can scale in/out.
 Every decision is written to the journal's audit log with its reason.
 """
 from __future__ import annotations
@@ -12,13 +14,15 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 from .brokers.base import Broker, BrokerSafetyError
-from .config import LIVE_TRADING_ENABLED
+from .config import LIVE_TRADING_ENABLED, SWING_SETUPS
 from .indicators import ET
 from .journal import Journal, parse_ts
 from .models import AssetClass, Bar, Decision, OrderPlan, Signal
-from .risk import AccountState, RiskManager
+from .market_hours import shift_for_early_close
+from .risk import AccountState, RiskManager, TrendRiskManager
 
 Approver = Callable[[OrderPlan], bool]
+Alert = Callable[[str], None]
 
 
 class OrderGateway:
@@ -29,9 +33,10 @@ class OrderGateway:
         broker: Broker,
         journal: Journal,
         base_equity: float,
-        risk: RiskManager | None = None,
+        risk: RiskManager | TrendRiskManager | None = None,
         approver: Approver | None = None,
         who: str = "Claude (paper autopilot)",
+        alert: Alert | None = None,
     ):
         if not broker.is_paper and not LIVE_TRADING_ENABLED:
             raise BrokerSafetyError(f"{broker.name} is not a paper/sandbox broker; live trading is off in v0.1")
@@ -43,6 +48,14 @@ class OrderGateway:
         self.risk = risk or RiskManager()
         self.approver = approver
         self.who = who
+        self.alert = alert
+
+    def _notify(self, text: str) -> None:
+        if self.alert is not None:
+            try:
+                self.alert(f"[{self.account}] {text}")
+            except Exception:
+                pass  # an alert failing must never affect trading
 
     # --- state ---------------------------------------------------------------
     def killed_today(self, now: datetime) -> str | None:
@@ -52,10 +65,23 @@ class OrderGateway:
                 return json.loads(e["detail"] or "{}").get("reason") or "kill switch"
         return None
 
+    def drawdown_reset_at(self) -> datetime | None:
+        for e in self.journal.events(self.account, limit=2000):
+            if e["kind"] == "drawdown_reset":
+                return parse_ts(e["ts"])
+        return None
+
     def state(self, now: datetime) -> AccountState:
-        s = AccountState.from_journal(self.journal, self.account, self.asset_class, self.base_equity, now)
+        s = AccountState.from_journal(self.journal, self.account, self.asset_class, self.base_equity, now,
+                                      peak_since=self.drawdown_reset_at())
         s.killed_reason = self.killed_today(now)
         return s
+
+    def resume_after_drawdown(self, reason: str, now: datetime | None = None) -> None:
+        """A human reviewed the journal after a drawdown halt: restart the peak from today's equity."""
+        now = now or datetime.now(timezone.utc)
+        self._log("drawdown_reset", None, now, reason=reason)
+        self._notify(f"drawdown halt reset by a human: {reason}")
 
     def _log(self, kind: str, symbol: str | None, now: datetime, **detail):
         self.journal.log_event(self.account, kind, symbol, detail, ts=now)
@@ -78,16 +104,51 @@ class OrderGateway:
             return Decision(False, ["not approved by Matthew (no reply = no trade)"], plan)
         fill = self.broker.place_entry(plan)
         exp = now + timedelta(hours=sig.time_stop_hours) if sig.time_stop_hours else None
+        swing = sig.setup in SWING_SETUPS
         tid = self.journal.open_trade(
             opened_at=now, account=self.account, asset_class=sig.asset_class.value, symbol=sig.symbol,
             setup=sig.setup, who=who or self.who, mode=self.broker.mode, entry=fill.price, stop=sig.stop,
-            target1=sig.target1, target2=sig.target2 or sig.target1, qty=plan.quantity,
+            target1=None if swing else sig.target1,
+            target2=None if swing else (sig.target2 or sig.target1), qty=plan.quantity,
             risk_dollars=plan.risk_dollars, fees=fill.fee, time_stop_at=exp, exit_by_et=sig.exit_by_et,
             order_ids=fill.order_id, note=sig.reason,
         )
         self._log("entry", sig.symbol, now, trade_id=tid, qty=plan.quantity, price=fill.price,
                   status=fill.status, order_id=fill.order_id)
+        self._notify(f"#{tid} {sig.symbol}: bought {plan.quantity:g} @ {fill.price:.4f} ({sig.setup}), "
+                     f"stop {sig.stop:.4f}")
         return Decision(True, d.reasons + [f"trade #{tid} opened"], plan)
+
+    def scale_in(self, trade_id: int, qty: float, price: float, now: datetime | None = None,
+                 reason: str = "scale in") -> str:
+        """Add to an open swing position. The journal keeps a quantity-weighted average entry."""
+        now = now or datetime.now(timezone.utc)
+        t = self.journal.get(trade_id)
+        if t["status"] != "open" or t["setup"] not in SWING_SETUPS:
+            raise BrokerSafetyError("only open swing trades can be scaled into")
+        if self.killed_today(now):
+            raise BrokerSafetyError("kill switch is on: no adding to positions")
+        if qty <= 0:
+            raise ValueError("scale-in qty must be positive")
+        sig = Signal(t["symbol"], AssetClass(t["asset_class"]), t["setup"], price, t["stop"], reason=reason)
+        plan = OrderPlan(signal=sig, quantity=qty, risk_dollars=round((price - t["stop"]) * qty, 2),
+                         notional=round(qty * price, 2))
+        fill = self.broker.place_entry(plan)
+        rem = t["remaining_qty"]
+        avg = (t["entry"] * rem + fill.price * qty) / (rem + qty)
+        self.journal.update_trade(
+            trade_id, entry=avg, qty=t["qty"] + qty, remaining_qty=round(rem + qty, 8),
+            risk_dollars=round(t["risk_dollars"] + max(0.0, fill.price - t["stop"]) * qty, 2),
+            fees=t["fees"] + fill.fee,
+        )
+        self._log("scale_in", t["symbol"], now, trade_id=trade_id, qty=qty, price=fill.price, reason=reason)
+        msg = f"#{trade_id} {t['symbol']}: added {qty:g} @ {fill.price:.4f} ({reason})"
+        self._notify(msg)
+        return msg
+
+    def reduce(self, trade_id: int, qty: float, price: float, reason: str, now: datetime | None = None) -> str:
+        """Sell part (or all) of an open position at `price`. Selling is always allowed."""
+        return self._exit(trade_id, qty, price, reason, now or datetime.now(timezone.utc))
 
     # --- position management ------------------------------------------------
     def move_stop(self, trade_id: int, new_stop: float, now: datetime | None = None) -> None:
@@ -110,7 +171,9 @@ class OrderGateway:
                 px = min(t["stop"], bar.open)  # gap through the stop fills worse
                 actions.append(self._exit(tid, t["remaining_qty"], px, "stop", now))
                 continue
-            if not t["took_partial"] and bar.high >= t["target1"]:
+            if t["target1"] is None:  # swing setup: no partial or final target
+                pass
+            elif not t["took_partial"] and bar.high >= t["target1"]:
                 half = t["remaining_qty"] / 2
                 half = float(int(half)) if t["asset_class"] == "stock" else round(half, 6)
                 if half > 0:
@@ -119,7 +182,7 @@ class OrderGateway:
                 if self.journal.get(tid)["status"] == "open":
                     self.move_stop(tid, max(t["stop"], t["entry"]), now)
                 t = self.journal.get(tid)
-            if t["status"] == "open" and t["took_partial"] and bar.high >= t["target2"]:
+            if t["status"] == "open" and t["took_partial"] and t["target2"] and bar.high >= t["target2"]:
                 actions.append(self._exit(tid, t["remaining_qty"], t["target2"], "final target", now))
                 continue
             if t["status"] == "open":
@@ -134,12 +197,17 @@ class OrderGateway:
         close_time = bar.ts + timedelta(minutes=5)
         if t["time_stop_at"] and now >= parse_ts(t["time_stop_at"]):
             return "time stop"
+        if t["setup"] in SWING_SETUPS:
+            return None
         if t["asset_class"] == "stock":
-            hm = close_time.astimezone(ET).strftime("%H:%M")
-            if t["exit_by_et"] and hm >= t["exit_by_et"]:
-                return f"setup window ended {t['exit_by_et']} ET"
-            if hm >= self.risk.cfg.stock_flatten_et:
-                return "end of day flatten"
+            et = close_time.astimezone(ET)
+            hm = et.strftime("%H:%M")
+            exit_by = shift_for_early_close(t["exit_by_et"], et.date()) if t["exit_by_et"] else None
+            if exit_by and hm >= exit_by:
+                return f"setup window ended {exit_by} ET"
+            flatten = shift_for_early_close(self.risk.cfg.stock_flatten_et, et.date())
+            if hm >= flatten:
+                return "end of day flatten" + (" (early close)" if flatten != self.risk.cfg.stock_flatten_et else "")
         return None
 
     def _exit(self, tid: int, qty: float, price: float, reason: str, now: datetime) -> str:
@@ -160,14 +228,16 @@ class OrderGateway:
         self._log("exit", t["symbol"], now, trade_id=tid, qty=qty, price=fill.price, reason=reason)
         msg = f"#{tid} {t['symbol']}: sold {qty:g} @ {fill.price:.4f} ({reason})"
         if remaining <= 0:
+            msg += f", closed P&L {upd['pnl']:+.2f}"
+        self._notify(msg)
+        if remaining <= 0:
             self._after_close(now)
         return msg
 
     def _after_close(self, now: datetime) -> None:
         """Claude stop: if a day limit is now hit, kill switch on and flatten."""
         s = AccountState.from_journal(self.journal, self.account, self.asset_class, self.base_equity, now)
-        c = self.risk.cfg
-        if s.day_pnl <= -c.daily_loss_limit * s.day_start_equity or s.losses_today >= c.max_losses_per_day:
+        if self.risk.day_limit_hit(s):
             self.kill("daily limit hit", now)
 
     def kill(self, reason: str, now: datetime | None = None, prices: dict[str, float] | None = None) -> list[str]:
@@ -175,6 +245,7 @@ class OrderGateway:
         now = now or datetime.now(timezone.utc)
         if not self.killed_today(now):
             self._log("kill", None, now, reason=reason)
+            self._notify(f"KILL SWITCH: {reason}")
         out = []
         for t in self.journal.open_trades(self.account):
             if prices and t["symbol"] in prices:

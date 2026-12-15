@@ -10,9 +10,10 @@ import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from .config import RiskConfig
+from .config import RiskConfig, TrendRiskConfig
 from .indicators import ET
 from .journal import Journal, parse_ts
+from .market_hours import is_stock_market_open, is_trading_day, shift_for_early_close
 from .models import AssetClass, Decision, OrderPlan, Signal
 
 
@@ -41,9 +42,14 @@ class AccountState:
 
     @classmethod
     def from_journal(
-        cls, journal: Journal, account: str, asset_class: AssetClass, base_equity: float, now: datetime
+        cls, journal: Journal, account: str, asset_class: AssetClass, base_equity: float, now: datetime,
+        peak_since: datetime | None = None,
     ) -> "AccountState":
-        """Rebuild today's state from the journal, so limits survive a restart."""
+        """Rebuild today's state from the journal, so limits survive a restart.
+
+        peak_since: a human reviewed a drawdown halt at this time ("tradebot resume"); the
+        drawdown peak restarts from the equity at that moment.
+        """
         today = now.astimezone(ET).date()
         week_start = today - timedelta(days=today.weekday())
         equity = peak = base_equity
@@ -56,6 +62,10 @@ class AccountState:
                 week_start_eq = equity
             if day_start is None and closed >= today:
                 day_start = equity
+            if peak_since is not None and parse_ts(t["closed_at"]) <= peak_since:
+                equity += t["pnl"] or 0.0
+                peak = equity
+                continue
             equity += t["pnl"] or 0.0
             peak = max(peak, equity)
             if (t["pnl"] or 0.0) <= 0:
@@ -116,10 +126,15 @@ class RiskManager:
         if sig.asset_class is AssetClass.STOCK:
             if et.weekday() >= 5:
                 return ["stock market closed (weekend)"]
-            if not (c.stock_entry_start_et <= hm <= c.stock_entry_end_et):
-                return [f"stock entries only {c.stock_entry_start_et}-{c.stock_entry_end_et} ET (now {hm})"]
-            if sig.exit_by_et and hm >= sig.exit_by_et:
-                return [f"{sig.setup} window ends {sig.exit_by_et} ET"]
+            if not is_trading_day(et.date()):
+                return ["stock market closed (NYSE holiday)"]
+            # On 1pm early-close days the whole session plan moves 3 hours earlier.
+            entry_end = shift_for_early_close(c.stock_entry_end_et, et.date())
+            if not (c.stock_entry_start_et <= hm <= entry_end):
+                return [f"stock entries only {c.stock_entry_start_et}-{entry_end} ET (now {hm})"]
+            exit_by = shift_for_early_close(sig.exit_by_et, et.date()) if sig.exit_by_et else None
+            if exit_by and hm >= exit_by:
+                return [f"{sig.setup} window ends {exit_by} ET"]
         elif c.crypto_window_et:
             start, end = c.crypto_window_et
             if not (start <= hm <= end):
@@ -173,6 +188,11 @@ class RiskManager:
             return Decision(False, ["position size rounds to zero at this risk and cap"])
         return Decision(True, [f"all {len(self.rule_names())} rules pass"] + plan.notes, plan)
 
+    def day_limit_hit(self, s: AccountState) -> bool:
+        """After a trade closes: should the kill switch go on for the rest of the day?"""
+        c = self.cfg
+        return s.day_pnl <= -c.daily_loss_limit * s.day_start_equity or s.losses_today >= c.max_losses_per_day
+
     def fee_rate(self, asset: AssetClass) -> float:
         return self.cfg.crypto_fee_rate if asset is AssetClass.CRYPTO else self.cfg.stock_fee_rate
 
@@ -206,3 +226,76 @@ class RiskManager:
             "session time", "kill switch", "trades/day", "losses/day", "daily loss", "weekly loss",
             "drawdown", "max open positions", "tilt cooldown",
         ]
+
+
+class TrendRiskManager:
+    """Gate for Setup D, the daily trend sleeves.
+
+    The day-trading rules (2R targets, 4 trades a day, entry windows, tilt) don't fit a
+    position held for weeks, so the sleeves get their own, simpler rules. What stays
+    non-negotiable: long only, a real stop below entry, a fixed universe, the kill switch,
+    a daily loss limit and a drawdown limit.
+    """
+
+    def __init__(self, cfg: TrendRiskConfig | None = None):
+        self.cfg = cfg or TrendRiskConfig()
+
+    def fee_rate(self, asset: AssetClass) -> float:
+        return self.cfg.crypto_fee_rate if asset is AssetClass.CRYPTO else self.cfg.stock_fee_rate
+
+    def disaster_stop(self, asset: AssetClass, price: float) -> float:
+        return price * (1 - self.cfg.disaster_stop_pct[asset])
+
+    def account_blocks(self, s: AccountState, now: datetime) -> list[str]:
+        c = self.cfg
+        out = []
+        if s.killed_reason:
+            out.append(f"kill switch: {s.killed_reason}")
+        if s.day_pnl <= -c.daily_loss_limit * s.day_start_equity:
+            out.append(f"daily loss {s.day_pnl:.2f} hit the {c.daily_loss_limit:.0%} trend limit")
+        if s.equity <= s.peak_equity * (1 - c.max_drawdown):
+            out.append(f"trend drawdown beyond {c.max_drawdown:.0%}: paused for review")
+        if len(s.open_symbols) >= c.max_open_positions:
+            out.append(f"{len(s.open_symbols)} positions open (max {c.max_open_positions})")
+        return out
+
+    def day_limit_hit(self, s: AccountState) -> bool:
+        return s.day_pnl <= -self.cfg.daily_loss_limit * s.day_start_equity
+
+    def evaluate(self, sig: Signal, s: AccountState, now: datetime | None = None) -> Decision:
+        now = now or datetime.now(timezone.utc)
+        blocks: list[str] = []
+        if sig.side != "BUY":
+            blocks.append("long-only")
+        if sig.asset_class is not s.asset_class:
+            blocks.append(f"{sig.asset_class.value} signal sent to {s.account} account")
+        if sig.stop is None or sig.stop <= 0 or sig.stop >= sig.entry:
+            blocks.append("no valid stop below entry")
+        if sig.symbol.upper() not in self.cfg.universe:
+            blocks.append(f"{sig.symbol} not in trend universe {sorted(self.cfg.universe)}")
+        if sig.symbol.upper() in {x.upper() for x in s.open_symbols}:
+            blocks.append(f"already in {sig.symbol} (scale with the trend runner, not a new trade)")
+        if not sig.target_notional or sig.target_notional <= 0:
+            blocks.append("trend entries need a target_notional")
+        if sig.asset_class is AssetClass.STOCK and not is_stock_market_open(now):
+            blocks.append("stock market closed")
+        blocks += self.account_blocks(s, now)
+        if blocks:
+            return Decision(False, blocks)
+        plan = self.size(sig, s.equity)
+        if plan.quantity <= 0:
+            return Decision(False, ["position size rounds to zero"])
+        return Decision(True, ["trend rules pass"] + plan.notes, plan)
+
+    def size(self, sig: Signal, equity: float) -> OrderPlan:
+        cap = self.cfg.max_position_pct * equity
+        notional = min(sig.target_notional or 0.0, cap)
+        qty = notional / sig.entry
+        qty = float(math.floor(qty)) if sig.asset_class is AssetClass.STOCK else math.floor(qty * 1e6) / 1e6
+        fee_rate = self.fee_rate(sig.asset_class)
+        fees = 2 * fee_rate * sig.entry * qty
+        notes = [f"target exposure ${sig.target_notional:,.2f}"]
+        if notional < (sig.target_notional or 0):
+            notes.append(f"capped at {self.cfg.max_position_pct:.0%} of account")
+        return OrderPlan(signal=sig, quantity=qty, risk_dollars=round((sig.entry - sig.stop) * qty + fees, 2),
+                         notional=round(qty * sig.entry, 2), est_fees=round(fees, 2), notes=notes)
