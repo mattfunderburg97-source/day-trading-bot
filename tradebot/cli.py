@@ -306,6 +306,22 @@ def cmd_research(a) -> int:
     return 0
 
 
+def cmd_replay(a) -> int:
+    from .replay import replay_snapshot, write_preview
+    if os.path.exists(a.journal):
+        print(f"{a.journal} already exists; pick a new file so a replay never mixes with real paper trades")
+        return 2
+    snap = replay_snapshot(a.journal, a.since, a.until,
+                           progress=lambda n, t: print(f"  {n}/{t} decisions", end="\r", flush=True))
+    e, b = snap["equity"], snap["benchmark"]
+    print(f"\nreplay {snap['replay']['since']} -> {snap['replay']['until']}: trend accounts "
+          f"${snap['trend_start']:,.0f} -> ${e[-1]['value']:,.0f}; buy and hold -> ${b[-1]['value']:,.0f}; "
+          f"{len(snap['trades'])} trades. Journal: {a.journal}")
+    if a.html:
+        print(f"dashboard preview: {write_preview(snap, a.html)}")
+    return 0
+
+
 def cmd_daemon(a) -> int:
     import queue
     import signal as _signal
@@ -325,13 +341,17 @@ def cmd_daemon(a) -> int:
     d = Daemon(day, runners, LiveMarketData(), notifier, alerts=alerts, heartbeat_path=a.heartbeat)
     server = None
     secret = os.environ.get("WEBHOOK_SECRET", "")
+    if len(secret) < 16:
+        print("WEBHOOK_SECRET missing or shorter than 16 characters: TradingView alerts and the "
+              "dashboard kill button are refused until you set it in .env")
+        secret = ""
     if a.port:
-        if len(secret) < 16:
-            print("WEBHOOK_SECRET missing or shorter than 16 characters: webhook disabled")
-        else:
-            server = WebhookServer(a.host, a.port, secret, alerts, d.snapshot)
-            server.start()
-            print(f"webhook listening on http://{a.host}:{server.port}/webhook (health: /health)")
+        from .dashboard import page_html
+        page = page_html()
+        server = WebhookServer(a.host, a.port, secret, alerts, d.snapshot, state_fn=d.dashboard_state,
+                               page_fn=lambda: page, commands=d.commands)
+        server.start()
+        print(f"dashboard: http://{a.host}:{server.port}/   webhook: http://{a.host}:{server.port}/webhook")
     stopping = []
     _signal.signal(_signal.SIGTERM, lambda *_: stopping.append(1))
     print(f"daemon running (paper). Trend accounts: {[r.gw.account for r in runners]}. "
@@ -440,6 +460,12 @@ def build_parser() -> argparse.ArgumentParser:
     t.set_defaults(fn=cmd_trend)
     rr = sub.add_parser("research", help="re-run the out-of-sample strategy research on data/history")
     rr.set_defaults(fn=cmd_research)
+    rp = sub.add_parser("replay", help="replay saved history through the real trend code (stress test/preview)")
+    rp.add_argument("--since", default="2023-05-16")
+    rp.add_argument("--until")
+    rp.add_argument("--journal", default="replay.db", help="a NEW journal file (never your real one)")
+    rp.add_argument("--html", help="also write a dashboard page with the results baked in")
+    rp.set_defaults(fn=cmd_replay)
     dm = sub.add_parser("daemon", help="24/7 loop: trend sleeves + TradingView webhook + alerts (paper)")
     dm.add_argument("--interval", type=float, default=30.0)
     dm.add_argument("--host", default="127.0.0.1")

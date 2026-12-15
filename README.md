@@ -21,7 +21,7 @@ git clone <this repo> && cd day-trading-bot
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -e ".[dev,stocks]"         # add ,webull and/or ,coinbase when you set those up
 cp .env.example .env                   # then edit .env on your machine only
-pytest                                 # 123 tests, all offline
+pytest                                 # 129 tests, all offline
 ```
 
 Python 3.10+. The core has no dependencies; extras pull in yfinance (stock bars), the Webull SDK, and the Coinbase SDK.
@@ -42,9 +42,10 @@ tradebot journal events                   # audit log: every PASS/BLOCK/entry/ex
 tradebot journal export trades.csv
 tradebot backtest bars.csv --symbol ETH-USD --asset crypto   # 5-minute CSV: ts,open,high,low,close,volume
 tradebot trend --live                     # Setup D: each sleeve's target, position, sleeve equity, limits
-tradebot daemon                           # 24/7: trend sleeves + webhook on 127.0.0.1:8787 + alerts (paper)
+tradebot daemon                           # 24/7: trend sleeves + dashboard at http://localhost:8787 + webhook + alerts (paper)
 tradebot daemon --broker alpaca           # same, trend orders go to your Alpaca PAPER account
 tradebot resume --account trend-crypto --reason "reviewed journal"   # after a drawdown halt
+tradebot replay --journal replay.db --html replay.html   # run the real trend code over past prices (stress test + dashboard preview)
 tradebot research                         # re-run the out-of-sample study -> docs/research/results.md
 tradebot alpaca-check                     # tests your Alpaca paper keys (account status, buying power)
 tradebot webull-check                     # tests your Webull sandbox keys (lists accounts)
@@ -113,6 +114,8 @@ The adapter refuses any host except `paper-api.alpaca.markets`. Stock entries al
 
 Every alert goes through the full rulebook risk check (stop, 2R after fees, limits, session). Duplicates by `id` are ignored, and requests are rate-limited.
 
+**Dashboard:** while `tradebot daemon` runs, open `http://localhost:8787`. It shows the trend accounts' value against buy-and-hold, each market's position and trend line, every account's limits, trades and the decision log, refreshed every 15 seconds. The red kill switch asks for your `WEBHOOK_SECRET` and stops all four accounts for the day.
+
 **Phone alerts:** set `NOTIFY_URL` to `https://ntfy.sh/<random-topic>` (install the ntfy app and subscribe) or a Discord webhook URL.
 
 **Running 24/7 on your laptop:** `python deploy/run_forever.py` restarts the daemon after a crash. Make it start at boot with Windows Task Scheduler ("At startup"), launchd on macOS, or `deploy/tradebot.service` on Linux. Turn off sleep while plugged in. `heartbeat.json` shows the last loop time.
@@ -132,7 +135,9 @@ tradebot/
                     swing trades (scale_in / reduce), alert hook, drawdown resume
   trend.py          Setup D sleeves: signal -> target weight -> trades through the gateway
   daemon.py         the 24/7 loop (trend decisions, stop watch, webhook queue, heartbeat)
-  webhook.py        TradingView webhook: secret, rate limit, duplicate ids, /health
+  webhook.py        HTTP: TradingView webhook, dashboard page + /api/state, kill button, /health
+  dashboard.py      dashboard data rebuilt from the journal; static/dashboard.html is the page
+  replay.py         history replay through the real trend code
   market_hours.py   NYSE holidays and early closes, computed by rule
   guards.py         bad-tick / spike filter;  notify.py  phone alerts (ntfy / Discord)
   research/         signals.py, backtest.py, research.py, portfolio_study.py
@@ -143,7 +148,7 @@ tradebot/
 data/history/       daily prices for research and to seed the trend sleeves (BTC, ETH, SPY, AAPL)
 docs/research/      RESEARCH.md (method, results, caveats) and results.md
 deploy/             run_forever.py (restart on crash), tradebot.service (Linux)
-tests/              123 tests, all offline
+tests/              129 tests, all offline
 ```
 
 ## Known limits of v0.1 (read before trusting it)

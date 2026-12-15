@@ -109,21 +109,28 @@ class Gate:
 
 
 class WebhookServer:
-    """POST /webhook queues Signals; GET /health returns status_fn() as JSON."""
+    """POST /webhook queues Signals; GET /health returns status_fn() as JSON.
+
+    Optional dashboard: GET / serves the page, GET /api/state returns state_fn(), and
+    POST /api/kill (same secret) queues ("kill", reason) on `commands`. Handlers never touch
+    the journal: the daemon's main loop builds the state and applies commands.
+    """
 
     def __init__(self, host: str, port: int, secret: str, signals: queue.Queue,
                  status_fn: Callable[[], dict], log_fn: Callable[[str], None] = print,
-                 max_per_minute: int = 30):
+                 max_per_minute: int = 30, state_fn: Callable[[], dict] | None = None,
+                 page_fn: Callable[[], str] | None = None, commands: queue.Queue | None = None):
         gate = Gate(max_per_minute)
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *_):  # quiet; the daemon logs to the journal
                 pass
 
-            def _send(self, code: int, body: dict):
-                data = json.dumps(body, default=str).encode()
+            def _send(self, code: int, body, ctype: str = "application/json"):
+                data = body.encode() if isinstance(body, str) else json.dumps(body, default=str).encode()
                 self.send_response(code)
-                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Type", ctype)
+                self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
@@ -131,9 +138,32 @@ class WebhookServer:
             def do_GET(self):
                 if self.path == "/health":
                     return self._send(200, status_fn())
+                if self.path in ("/", "/dashboard") and page_fn is not None:
+                    return self._send(200, page_fn(), "text/html; charset=utf-8")
+                if self.path == "/api/state" and state_fn is not None:
+                    return self._send(200, state_fn())
                 self._send(404, {"error": "not found"})
 
+            def _kill(self):
+                try:
+                    length = int(self.headers.get("Content-Length", 0))
+                    if length <= 0 or length > MAX_BODY:
+                        raise ValueError("bad body size")
+                    payload = json.loads(self.rfile.read(length))
+                    if not isinstance(payload, dict):
+                        raise ValueError("body must be a JSON object")
+                except (ValueError, json.JSONDecodeError) as e:
+                    return self._send(400, {"error": str(e)})
+                if not secret or not hmac.compare_digest(str(payload.get("secret", "")).encode(), secret.encode()):
+                    log_fn("dashboard kill rejected: bad secret")
+                    return self._send(401, {"error": "unauthorized"})
+                reason = str(payload.get("reason") or "dashboard kill switch")[:100]
+                commands.put(("kill", reason))
+                self._send(202, {"status": "kill switch queued"})
+
             def do_POST(self):
+                if self.path == "/api/kill" and commands is not None:
+                    return self._kill()
                 if self.path != "/webhook":
                     return self._send(404, {"error": "not found"})
                 try:

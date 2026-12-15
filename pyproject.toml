@@ -21,5 +21,8 @@ tradebot = "tradebot.cli:main"
 [tool.setuptools.packages.find]
 include = ["tradebot*"]
 
+[tool.setuptools.package-data]
+tradebot = ["static/*.html"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

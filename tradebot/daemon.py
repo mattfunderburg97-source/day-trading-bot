@@ -24,6 +24,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Protocol
 
+from .dashboard import snapshot as dashboard_snapshot
 from .gateway import OrderGateway
 from .guards import PriceGuard
 from .indicators import ET
@@ -135,12 +136,43 @@ class Daemon:
         self.last_step: datetime | None = None
         self.errors = 0
         self._snapshot: dict = {"ok": True, "started": self.started.isoformat(), "last_step": None}
+        self._dashboard: dict = {"mode": "live", "heartbeat": self._snapshot, "accounts": [], "sleeves": [],
+                                 "trades": [], "events": [], "equity": [], "benchmark": [], "trend_start": 0}
+        self.commands: queue.Queue = queue.Queue()   # ("kill", reason) from the dashboard
 
     # --- helpers -------------------------------------------------------------
     def _problem(self, key: str, text: str) -> None:
         self.errors += 1
         self.log(f"WARN {text}")
         self.notifier.send(f"tradebot: {text}", key=key)
+
+    def dashboard_state(self) -> dict:
+        """Thread-safe: the dashboard data built by the main loop at the last step."""
+        return self._dashboard
+
+    def apply_commands(self, now: datetime) -> list[str]:
+        out = []
+        while True:
+            try:
+                kind, arg = self.commands.get_nowait()
+            except queue.Empty:
+                return out
+            if kind == "kill":
+                for gw in list(self.day_gateways.values()) + [r.gw for r in self.runners]:
+                    gw.kill(arg, now)
+                out.append(f"KILL SWITCH from dashboard: {arg}")
+                self.notifier.send(f"tradebot: kill switch from dashboard ({arg})", key="dash-kill")
+
+    def _build_dashboard(self, now: datetime) -> None:
+        closes, prices = {}, {}
+        for r in self.runners:
+            for sym in r.sleeves:
+                closes[sym] = self.history.closes_through(sym, "9999-12-31")
+                q = self.guard._s.get(f"{sym}:quote")
+                if q and q.last_good:
+                    prices[sym] = q.last_good
+        self._dashboard = dashboard_snapshot(self.day_gateways, self.runners, closes, prices, now=now,
+                                             heartbeat=self._snapshot)
 
     def snapshot(self) -> dict:
         """Thread-safe status for the webhook's /health (built by the main loop each step)."""
@@ -226,6 +258,10 @@ class Daemon:
         now = now or datetime.now(timezone.utc)
         out: list[str] = []
         try:
+            out += self.apply_commands(now)
+        except Exception as e:
+            self._problem("commands", f"dashboard command failed: {e!r}")
+        try:
             out += self.drain_alerts(now)
         except Exception as e:  # never let one bad alert stop the loop
             self._problem("alerts", f"alert handling failed: {e!r}")
@@ -238,6 +274,10 @@ class Daemon:
                     self.log(traceback.format_exc())
         self.last_step = now
         self._snapshot = self.status()
+        try:
+            self._build_dashboard(now)
+        except Exception as e:
+            self._problem("dashboard", f"dashboard data failed: {e!r}")
         if self.heartbeat_path:
             tmp = self.heartbeat_path.with_suffix(".tmp")
             tmp.write_text(json.dumps(self._snapshot, default=str))
