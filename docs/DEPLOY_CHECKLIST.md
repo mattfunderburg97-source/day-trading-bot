@@ -4,7 +4,7 @@
 records real decisions on live market data. Real-money trading is not part of v0.1
 (`LIVE_TRADING_ENABLED = False`); see "After the finish line".
 
-Last updated: 2026-12-17.
+Last updated: 2026-12-18.
 
 ## Done
 
@@ -18,6 +18,7 @@ Last updated: 2026-12-17.
 - [x] Supervisor stops the daemon with it and logs daemon output and crash tracebacks to `daemon.log` (`d73339c`)
 - [x] Old branches cleaned up; `claude/trend-bot` kept as tag `archive/trend-bot`
 - [x] Test suite: 136 passed
+- [x] Fix: Discord alerts were refused (HTTP 403, Python's default User-Agent); the notifier now sends its own
 
 ### Running 24/7
 - [x] Windows scheduled task **tradebot daemon**: starts at logon, runs `.venv\Scripts\pythonw.exe deploy\run_forever.py`, no time limit, keeps running on battery
@@ -25,6 +26,7 @@ Last updated: 2026-12-17.
 - [x] Clean stop tested: `Stop-ScheduledTask` leaves no process behind and frees port 8787
 - [x] PC never sleeps on AC power (desktop, no lid)
 - [x] `heartbeat.json` is written every loop
+- [x] **Phone alerts on:** `NOTIFY_URL` is a Discord webhook (#tradebot server); a test alert arrived on the phone and `daemon.log` says `Alerts: on`
 
 ### Verified on the running bot
 - [x] Dashboard at http://localhost:8787 with all 6 tabs (Overview, Markets, Accounts, Trades, Log, Controls)
@@ -37,10 +39,6 @@ Last updated: 2026-12-17.
 
 ## To do: needs you
 
-- [ ] **Phone alerts (required).** Unattended means you need to hear about stops, kills, errors and a stalled bot.
-      Install the ntfy app, pick a long random topic, put `NOTIFY_URL=https://ntfy.sh/<topic>` in `.env`
-      (or a Discord webhook URL), then restart: `Stop-ScheduledTask -TaskName 'tradebot daemon'` and
-      `Start-ScheduledTask -TaskName 'tradebot daemon'`. Check: `daemon.log` says `Alerts: on`.
 - [ ] **Move the journal out of OneDrive (recommended).** `journal.db` (SQLite) sits in the OneDrive-synced
       project folder and is written every loop; sync can lock or conflict it. Stop the task, move `journal.db`
       to a non-synced folder (for example `C:\tradebot-data\journal.db`), set `TRADEBOT_JOURNAL` to that path
@@ -54,7 +52,7 @@ Last updated: 2026-12-17.
 
 ---
 
-## 🏁 FINISH LINE: READY TO DEPLOY
+## 🏁 FINISH LINE: READY TO DEPLOY ✅ REACHED 2026-12-18
 
 All boxes under "Done" are checked and **Phone alerts** is done. At that point the bot is deployed:
 paper only, 24/7, with alerts.

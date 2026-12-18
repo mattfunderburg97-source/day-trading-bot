@@ -30,7 +30,10 @@ class Notifier:
             body, ctype = json.dumps({"content": text[:1900]}).encode(), "application/json"
         else:
             body, ctype = text.encode()[:4000], "text/plain; charset=utf-8"
-        req = urllib.request.Request(self.url, data=body, headers={"Content-Type": ctype, "Title": "Trading bot"})
+        # Discord (Cloudflare) rejects urllib's default User-Agent with 403, so send our own.
+        headers = {"Content-Type": ctype, "Title": "Trading bot",
+                   "User-Agent": "tradebot-notifier/0.1 (+https://github.com)"}
+        req = urllib.request.Request(self.url, data=body, headers=headers)
         urllib.request.urlopen(req, timeout=10).read()
 
     def send(self, text: str, key: str | None = None, wait: bool = False) -> bool:
