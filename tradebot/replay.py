@@ -111,5 +111,5 @@ def replay_snapshot(journal_path: str | Path, since: str, until: str | None = No
 
 def write_preview(snap: dict, out: str | Path) -> Path:
     p = Path(out)
-    p.write_text(page_html(embedded=snap))
+    p.write_text(page_html(embedded=snap), encoding="utf-8")
     return p

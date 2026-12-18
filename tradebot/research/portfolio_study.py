@@ -58,7 +58,7 @@ def main():
         print(f"{name:40s} CAGR {s['cagr']:+.1%}  Sharpe {s['sharpe']:.2f}  MaxDD {s['max_dd']:.0%}  "
               f"vol {s['vol']:.0%}  {s['start']}→{s['end']}")
     Path("docs/research").mkdir(parents=True, exist_ok=True)
-    Path("docs/research/portfolio.json").write_text(json.dumps(out, default=float))
+    Path("docs/research/portfolio.json").write_text(json.dumps(out, default=float), encoding="utf-8")
 
 
 if __name__ == "__main__":

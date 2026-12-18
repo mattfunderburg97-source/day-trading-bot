@@ -95,10 +95,10 @@ def main(data_dir=None, out_dir="docs/research"):
     studies = [study(load_bars(p)) for p in sorted(Path(data_dir).glob("*.csv"))]
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    (out / "results.json").write_text(json.dumps(studies, indent=1, default=float))
+    (out / "results.json").write_text(json.dumps(studies, indent=1, default=float), encoding="utf-8")
     md = fmt_table(studies)
     (out / "results.md").write_text("# Out-of-sample strategy results\n" + md + "\n\n✅ = beat buy-and-hold on "
-                                    "BOTH Sharpe and max drawdown out-of-sample.\n")
+                                    "BOTH Sharpe and max drawdown out-of-sample.\n", encoding="utf-8")
     print(md)
     return studies
 

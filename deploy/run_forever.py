@@ -28,7 +28,7 @@ def log(msg: str) -> None:
     LOG.parent.mkdir(exist_ok=True)
     line = f"{datetime.now().isoformat(timespec='seconds')} {msg}"
     print(line, flush=True)  # a no-op under pythonw
-    with LOG.open("a") as fh:
+    with LOG.open("a", encoding="utf-8") as fh:
         fh.write(line + "\n")
 
 

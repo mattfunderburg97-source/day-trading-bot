@@ -334,7 +334,7 @@ class Daemon:
             self._problem("dashboard", f"dashboard data failed: {e!r}")
         if self.heartbeat_path:
             tmp = self.heartbeat_path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self._snapshot, default=str))
+            tmp.write_text(json.dumps(self._snapshot, default=str), encoding="utf-8")
             os.replace(tmp, self.heartbeat_path)   # atomic: a reader never sees half a file
         for line in out:
             self.log(f"{now:%Y-%m-%d %H:%M:%S}Z {line}")
