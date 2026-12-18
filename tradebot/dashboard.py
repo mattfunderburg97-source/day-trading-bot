@@ -107,7 +107,7 @@ def snapshot(day_gateways: dict, runners: list[TrendRunner], closes: dict[str, l
 
 def page_html(embedded: dict | None = None) -> str:
     """The dashboard page. With `embedded`, the data is baked in (static preview)."""
-    html = PAGE.read_text()
+    html = PAGE.read_text(encoding="utf-8")
     if embedded is not None:
         data = json.dumps(embedded, separators=(",", ":")).replace("</", "<\\/")
         html = html.replace("<script id=\"embedded\" type=\"application/json\">null</script>",
