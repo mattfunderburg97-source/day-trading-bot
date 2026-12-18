@@ -11,3 +11,5 @@ journal_export*.csv
 heartbeat.json
 heartbeat.tmp
 supervisor.log
+daemon.log
+daemon.log.1

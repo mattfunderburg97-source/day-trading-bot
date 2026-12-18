@@ -130,7 +130,7 @@ With Alpaca keys set, the daemon also takes stock prices from Alpaca's market da
 
 **Phone alerts:** set `NOTIFY_URL` to `https://ntfy.sh/<random-topic>` (install the ntfy app and subscribe) or a Discord webhook URL.
 
-**Running 24/7 on your laptop:** `python deploy/run_forever.py` restarts the daemon after a crash. Make it start at boot with Windows Task Scheduler ("At startup"), launchd on macOS, or `deploy/tradebot.service` on Linux. Turn off sleep while plugged in. `heartbeat.json` shows the last loop time.
+**Running 24/7 on your laptop:** `python deploy/run_forever.py` restarts the daemon after a crash; its output and any traceback go to `daemon.log`, restarts to `supervisor.log`. On Windows, register a Task Scheduler task "At log on" that runs `.venv\Scripts\pythonw.exe deploy\run_forever.py` in the project folder (no console window, no time limit); `Stop-ScheduledTask` also stops the daemon. Use "At startup" instead only if you can run it as an admin with your password saved. launchd on macOS, or `deploy/tradebot.service` on Linux. Turn off sleep while plugged in. `heartbeat.json` shows the last loop time.
 
 **Coinbase (optional, read-only):** create a CDP API key on Coinbase Developer Platform with **View** permission only (no Trade, never Transfer), put it in `COINBASE_API_KEY` / `COINBASE_API_SECRET`, `pip install -e ".[coinbase]"`, then `tradebot coinbase-balances`. Crypto market data needs no key: it uses Coinbase's public candles endpoint.
 
