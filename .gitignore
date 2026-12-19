@@ -13,3 +13,5 @@ heartbeat.tmp
 supervisor.log
 daemon.log
 daemon.log.1
+autopilot-*.log
+autopilot-*.log.1

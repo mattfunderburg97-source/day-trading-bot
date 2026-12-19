@@ -17,7 +17,9 @@ Last updated: 2026-12-18.
 - [x] Windows fix: replay preview, research reports, `.env` loading, heartbeat and supervisor log read/written as UTF-8 (the replay preview and `tradebot research` crashed before this)
 - [x] Supervisor stops the daemon with it and logs daemon output and crash tracebacks to `daemon.log` (`d73339c`)
 - [x] Old branches cleaned up; `claude/trend-bot` kept as tag `archive/trend-bot`
-- [x] Test suite: 136 passed
+- [x] Test suite: 139 passed
+- [x] Stock bars fall back to Alpaca's free IEX bars (regular hours only) when Yahoo refuses requests
+- [x] Fix: trade cards crashed processes writing to a log file on Windows (cp1252); children now write UTF-8
 - [x] Fix: Discord alerts were refused (HTTP 403, Python's default User-Agent); the notifier now sends its own
 
 ### Running 24/7
@@ -26,6 +28,7 @@ Last updated: 2026-12-18.
 - [x] Clean stop tested: `Stop-ScheduledTask` leaves no process behind and frees port 8787
 - [x] PC never sleeps on AC power (desktop, no lid)
 - [x] `heartbeat.json` is written every loop
+- [x] Supervisor also runs the paper autopilots from `TRADEBOT_AUTOPILOTS` (crypto, and stocks SPY QQQ AAPL NVDA TSLA), each restarted on its own (tested), all stopped by `Stop-ScheduledTask` (tested); logs `autopilot-crypto.log`, `autopilot-stocks.log`
 - [x] **Phone alerts on:** `NOTIFY_URL` is a Discord webhook (#tradebot server); a test alert arrived on the phone and `daemon.log` says `Alerts: on`
 
 ### Verified on the running bot
@@ -65,8 +68,10 @@ The goal is data: real decisions on real prices, with no money at risk.
 
 1. **Trend sleeves (Setup D):** already running in the daemon. Crypto decides just after 00:05 UTC each day,
    SPY 10 minutes before the US close. Orders go to the Alpaca paper account.
-2. **Day-trading setups A–C:** the daemon does not scan these. Run the paper autopilot alongside it:
-   `tradebot run crypto --auto` and, in market hours, `tradebot run stocks <symbols> --auto`.
+2. **Day-trading setups A–C:** running since 2026-12-18 as paper autopilots under the same scheduled task
+   (`TRADEBOT_AUTOPILOTS` in `.env`): crypto on the local Coinbase simulator, stocks SPY QQQ AAPL NVDA TSLA
+   on the local stock simulator. Watch `autopilot-crypto.log` / `autopilot-stocks.log`. First day: several
+   BTC/ETH VWAP-pullback signals, all blocked because the stop was too tight to clear 0.5%/side fees.
 3. **Review weekly:** `tradebot journal stats` (win rate, average win/loss in R, expectancy per setup),
    `tradebot journal events`, and the dashboard's Trades and Log tabs. Log your own manual trades with
    `tradebot journal add`.

@@ -93,6 +93,21 @@ class AlpacaClient:
                 break
         return sorted(set(out))
 
+    def stock_intraday_bars(self, symbol: str, minutes: int = 5, days: int = 5) -> list[dict]:
+        """Raw intraday bars (IEX feed on the free plan: real prices, partial volume), oldest first."""
+        start = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds").replace("+00:00", "Z")
+        params = {"timeframe": f"{minutes}Min", "start": start, "adjustment": "raw", "feed": self.feed, "limit": 10000}
+        out, token = [], None
+        for _ in range(10):   # pagination guard
+            if token:
+                params["page_token"] = token
+            data = self._request(DATA_HOST, f"/v2/stocks/{urllib.parse.quote(symbol)}/bars", params)
+            out.extend(data.get("bars") or [])
+            token = data.get("next_page_token")
+            if not token:
+                break
+        return out
+
     def stock_latest_price(self, symbol: str) -> float:
         data = self._request(DATA_HOST, f"/v2/stocks/{urllib.parse.quote(symbol)}/trades/latest", {"feed": self.feed})
         return float(data["trade"]["p"])
