@@ -49,8 +49,8 @@ Last updated: 2026-12-19.
 - [x] Manual paper trades: `tradebot buy`, `tradebot sell <id>`, `tradebot positions`; Discord alert on every entry/exit
 - [x] `tradebot backtest-history`: first 14-day results in `docs/research/OPEN_SOURCE_BOTS.md`
 - [x] First explore-mode paper trades opened within 2 minutes of the restart (5 crypto); stocks start Monday
-- [ ] **Your crypto fee rate**: fees decide whether crypto day trading can work (see the research note).
-      Set `CRYPTO_FEE_RATE` in `.env` to your real per-side fee.
+- [x] **Crypto fee rate**: set to Alpaca's tier-1 taker fee, `CRYPTO_FEE_RATE=0.0025` (0.25%/side;
+      the bot uses market orders). Stocks: `STOCK_FEE_RATE=0` (Alpaca is commission-free). (2026-12-19)
 
 ## To do: needs you
 
