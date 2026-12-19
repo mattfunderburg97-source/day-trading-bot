@@ -2,7 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0d0e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <title>Tradebot dashboard</title>
 <meta name="claude:search" content="A trading bot control panel with tabs: overview with account value against buy-and-hold, market charts with the 100-day average, accounts and the Alpaca paper broker check, trades, the decision log, and controls for pause, resume, kill switch, keyboard shortcuts and voice commands. Steel control-room panel with one red alarm control.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -112,6 +115,46 @@ details{font-size:14px;color:var(--mute)}
 details code{font-size:13px}
 .empty{color:var(--mute)}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+/* goal + open positions */
+.goal{display:grid;gap:12px}
+.goal .head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 16px}
+.goal .head b{font:600 clamp(30px,6vw,44px)/1.1 "Inter Tight",Inter,sans-serif}
+.bar{height:14px;border-radius:7px;background:var(--grid);overflow:hidden;position:relative}
+.bar span{position:absolute;inset:0 auto 0 0;background:var(--s1);border-radius:7px}
+.bar i{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.stats div{background:var(--panel);border-radius:8px;padding:10px 12px}
+.stats b{display:block;font:600 20px "Inter Tight",Inter,sans-serif;font-variant-numeric:tabular-nums}
+.stats span{font-size:13px;color:var(--mute)}
+.plist{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:10px}
+.pcard{border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:grid;gap:6px}
+.pcard .t{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.pcard .t b{font:600 18px "Inter Tight",Inter,sans-serif}
+.pcard .pl{font-weight:600;font-variant-numeric:tabular-nums}
+.pcard dl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin:0;font-size:13px}
+.pcard dt{color:var(--mute)}.pcard dd{margin:0;font-variant-numeric:tabular-nums}
+.track{height:8px;border-radius:4px;background:var(--grid);position:relative}
+.track span{position:absolute;top:-3px;width:14px;height:14px;border-radius:50%;background:var(--s1);border:2px solid var(--bg);transform:translateX(-50%)}
+.track .stopz{position:absolute;inset:0 auto 0 0;width:0;background:color-mix(in srgb,var(--alarm) 35%,transparent);border-radius:4px}
+.sec{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin:26px 0 12px}
+.sec h2{margin:0}
+/* phones */
+@media(max-width:600px){
+  body{font-size:15px}
+  header{padding-top:max(10px,env(safe-area-inset-top))}
+  header .wrap{gap:6px 10px}
+  header p{font-size:12px;flex-basis:100%;order:3}
+  #kill{min-height:38px;padding:0 12px;font-size:14px;margin-left:auto}
+  nav{padding-inline:0}
+  nav button{padding:0 12px;min-height:46px}
+  .band{padding-inline:14px}
+  .big{font-size:40px}
+  .kv b{font-size:20px}
+  .pcard dl{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ctl .btns button{flex:1 1 45%}
+  .filters input[type=search]{flex:1 1 100%}
+  #toast{bottom:max(20px,env(safe-area-inset-bottom))}
+}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
@@ -140,6 +183,11 @@ details code{font-size:13px}
 
 <main>
 <section role="tabpanel" id="overview" aria-labelledby="t-overview">
+  <div class="band"><div class="wrap">
+    <div class="goal" id="goal" hidden></div>
+    <div class="sec"><h2 id="posTitle">Open positions</h2><span class="sub" id="posNote"></span></div>
+    <div class="plist" id="positions"></div>
+  </div></div>
   <div class="band top"><div class="wrap grid">
     <div class="read">
       <p style="color:var(--mute)">Trend accounts, paper</p>
@@ -183,7 +231,7 @@ details code{font-size:13px}
 
 <section role="tabpanel" id="trades" aria-labelledby="t-trades" hidden><div class="band"><div class="wrap">
   <h2 id="tradesTitle">Trades</h2>
-  <div class="scroll"><table class="stack" id="tradeTable"><thead><tr><th>#</th><th>Account</th><th>Market</th><th>Opened</th><th>Closed</th><th class="n">Qty</th><th class="n">Entry</th><th class="n">Exit</th><th class="n">P&amp;L</th></tr></thead><tbody></tbody></table></div>
+  <div class="scroll"><table class="stack" id="tradeTable"><thead><tr><th>#</th><th>Account</th><th>Market</th><th>Setup</th><th>Opened</th><th>Closed</th><th class="n">Qty</th><th class="n">Entry</th><th class="n">Exit</th><th class="n">P&amp;L</th></tr></thead><tbody></tbody></table></div>
   <button id="more" type="button" style="margin-top:12px" hidden>Show all trades</button>
 </div></div></section>
 
@@ -267,7 +315,7 @@ details code{font-size:13px}
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money = (x, d=0) => { if (x == null || isNaN(x)) return '–'; x = Number(x); if (Math.abs(x) < 1 && x !== 0 && d === 0) d = 2; const r = Number(x.toFixed(d)); return (r < 0 ? '−$' : '$') + Math.abs(r).toLocaleString('en-US', {minimumFractionDigits:d, maximumFractionDigits:d}); };
-const px = x => x == null ? '–' : Math.abs(x) >= 1000 ? money(x, 0) : money(x, 2);
+const px = x => x == null ? '–' : Math.abs(x) >= 1000 ? money(x, 0) : Math.abs(x) >= 1 ? money(x, 2) : money(x, 5);
 const pct = (x, d=1) => x == null || isNaN(x) ? '–' : (x > 0 ? '+' : x < 0 ? '−' : '') + Math.abs(x*100).toFixed(d) + '%';
 const day = s => s ? new Date(s.length <= 10 ? s + 'T12:00:00' : s).toLocaleDateString('en-US', {month:'short', day:'numeric', year:'numeric'}) : '';
 const when = s => s ? new Date(s).toLocaleString('en-US', {month:'short', day:'numeric', year:'numeric', hour:'numeric', minute:'2-digit'}) : '';
@@ -352,6 +400,9 @@ function render(s) {
   $('ntr').textContent = s.trades.length;
   $('hold').textContent = `${s.sleeves.filter(x => x.qty > 0).length} of ${s.sleeves.length}`;
 
+  renderGoal(s.goal);
+  renderPositions(s.positions || []);
+
   // needs attention
   const attn = [];
   for (const a of s.accounts) if (a.blocks.length) attn.push(`${a.account} cannot trade: ${a.blocks.join('; ')}`);
@@ -405,14 +456,47 @@ function render(s) {
   $('more').hidden = s.trades.length <= 15;
   $('more').textContent = allTrades ? 'Show fewer' : `Show all ${s.trades.length} trades`;
   $('tradeTable').tBodies[0].innerHTML = shown.map(t => `<tr>
-      <td>${esc(t.id)}</td><td>${esc(t.account)}</td><td>${esc(t.symbol)}</td><td>${day(t.opened_at)}</td><td>${t.status === 'open' ? 'open' : day(t.closed_at)}</td>
+      <td>${esc(t.id)}</td><td>${esc(t.account)}</td><td>${esc(t.symbol)}</td><td>${esc(t.setup)}</td><td>${day(t.opened_at)}</td><td>${t.status === 'open' ? 'open' : day(t.closed_at)}</td>
       <td class="n">${esc(t.qty)}</td><td class="n">${px(t.entry)}</td><td class="n">${px(t.exit_price)}</td>
-      <td class="n ${t.pnl > 0 ? 'pos' : t.pnl < 0 ? 'neg' : ''}">${t.pnl == null ? '–' : money(t.pnl)}</td></tr>`).join('') || '<tr><td colspan="9" class="empty">No trades yet.</td></tr>';
+      <td class="n ${t.pnl > 0 ? 'pos' : t.pnl < 0 ? 'neg' : ''}">${t.pnl == null ? '–' : money(t.pnl)}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">No trades yet.</td></tr>';
 
   renderLog();
   renderControls();
   if (!$('overview').hidden) draw();
   if (!$('markets').hidden) drawMarkets();
+}
+function renderGoal(g) {
+  const el = $('goal'); el.hidden = !g; if (!g) return;
+  const frac = Math.max(0, Math.min(1, g.total / g.target));
+  const timeFrac = Math.max(0, Math.min(1, 1 - g.days_left / g.days));
+  const on = g.total >= g.target * timeFrac;
+  el.innerHTML = `<div class="head"><div><span class="sub">Paper profit goal, ${esc(day(g.start))} to ${esc(day(g.end))}</span>
+      <b class="${g.total > 0 ? 'pos' : g.total < 0 ? 'neg' : ''}">${money(g.total)}</b> <span class="sub" style="display:inline">of ${money(g.target)}</span></div>
+      <span class="state ${on ? 'hold' : 'wait'}">${g.days_left ? (on ? 'On pace' : 'Behind pace') : 'Goal window over'}</span></div>
+    <div class="bar" role="img" aria-label="${Math.round(frac*100)}% of the goal; ${Math.round(timeFrac*100)}% of the time used"><span style="width:${(frac*100).toFixed(1)}%"></span><i style="left:${(timeFrac*100).toFixed(1)}%" title="where you should be by now"></i></div>
+    <div class="stats">
+      <div><b class="${g.realized >= 0 ? 'pos' : 'neg'}">${money(g.realized)}</b><span>closed trades (${g.closed}, ${g.closed ? Math.round(g.wins / g.closed * 100) : 0}% wins)</span></div>
+      <div><b class="${g.unrealized >= 0 ? 'pos' : 'neg'}">${money(g.unrealized)}</b><span>open positions now</span></div>
+      <div><b>${money(g.per_day_now)}</b><span>per day so far</span></div>
+      <div><b>${g.per_day_needed == null ? '–' : money(g.per_day_needed)}</b><span>per day needed, ${g.days_left} day${g.days_left === 1 ? '' : 's'} left</span></div>
+    </div>`;
+}
+function renderPositions(ps) {
+  $('posTitle').textContent = `Open positions (${ps.length})`;
+  const tot = ps.reduce((a, p) => a + (p.unrealized || 0), 0);
+  $('posNote').innerHTML = ps.length ? `open P&amp;L <b class="${tot >= 0 ? 'pos' : 'neg'}">${money(tot, 2)}</b>` : '';
+  const ago = t => { if (!t) return 'no price yet'; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'price just now' : m < 120 ? `price ${m} min ago` : `price ${Math.round(m/60)} h ago`; };
+  $('positions').innerHTML = ps.map(p => {
+    const lo = Math.min(p.stop, p.price ?? p.stop), hi = Math.max(p.target || p.entry, p.price ?? 0);
+    const at = v => ((v - lo) / ((hi - lo) || 1) * 100).toFixed(1);
+    return `<article class="pcard">
+      <div class="t"><b>${esc(p.symbol)}</b><span class="pl ${p.unrealized > 0 ? 'pos' : p.unrealized < 0 ? 'neg' : ''}">${p.unrealized == null ? '–' : money(p.unrealized, 2)}</span></div>
+      <small class="sub">#${esc(p.id)} · ${esc(p.setup)} · ${esc(p.account)} · ${esc(ago(p.price_at))}</small>
+      <div class="track" aria-label="price between stop and target">${p.price != null ? `<div class="stopz" style="width:${at(p.entry)}%"></div><span style="left:${at(p.price)}%"></span>` : ''}</div>
+      <dl><div><dt>Stop</dt><dd>${px(p.stop)}</dd></div><div><dt>Entry</dt><dd>${px(p.entry)}</dd></div><div><dt>Now</dt><dd>${px(p.price)}</dd></div><div><dt>Target</dt><dd>${px(p.target)}</dd></div></dl>
+      ${p.to_target != null ? `<small class="sub">${Math.round(p.to_target * 100)}% of the way to target</small>` : ''}
+    </article>`;
+  }).join('') || '<p class="empty">No open positions. The autopilots open trades when a setup fires.</p>';
 }
 const stateOf = x => x.waiting_after_stop ? ['wait', 'Stopped out, waiting'] : x.qty > 0 ? ['hold', 'Holding'] : ['cash', 'In cash'];
 
@@ -469,7 +553,8 @@ function renderControls() {
 const svg = $('eq'), tip = $('tip');
 function draw() {
   if (!S || $('overview').hidden) return;
-  const W = svg.clientWidth || 600, H = 320, L = 58, R = 14, T = 12, B = 28;
+  const W = svg.clientWidth || 600, H = W < 520 ? 220 : 320, L = 58, R = 14, T = 12, B = 28;
+  svg.setAttribute('height', H);
   const eq = S.equity, bm = S.benchmark;
   if (eq.length < 2) { svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.innerHTML = `<text x="${W/2}" y="${H/2}" text-anchor="middle" fill="var(--mute)">${eq.length ? 'One day so far: the line starts after the next daily decision.' : 'No history yet: the first decision draws the line.'}</text>`; return; }
   const dates = eq.map(p => p.date);

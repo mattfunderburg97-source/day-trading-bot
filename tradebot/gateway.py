@@ -21,6 +21,9 @@ from .models import AssetClass, Bar, Decision, OrderPlan, Signal
 from .market_hours import shift_for_early_close
 from .risk import AccountState, RiskManager, TrendRiskManager
 
+PROFIT_LOCK_AT = 0.75    # explore profile: once 75% of the way to the final target...
+PROFIT_LOCK_KEEP = 0.5   # ...the stop locks in at least half of that move
+
 Approver = Callable[[OrderPlan], bool]
 Alert = Callable[[str], None]
 
@@ -206,16 +209,29 @@ class OrderGateway:
     def _trailing_stop(self, t, bar: Bar) -> float | None:
         """Freqtrade-style trailing stop for day trades: once the high is trailing_start_r R above
         entry, keep the stop trailing_distance_r R below the high. Only ever raises the stop.
-        1R comes from the journal's 2R target (target1 = entry + 2R)."""
+        1R comes from the journal's 2R target (target1 = entry + 2R).
+
+        Profit lock: once the high has covered PROFIT_LOCK_AT of the way to the final target,
+        the stop goes to at least PROFIT_LOCK_KEEP of that distance above entry, so a trade
+        that nearly reaches its target and turns still banks most of the move."""
         cfg = self.risk.cfg
         start = getattr(cfg, "trailing_start_r", None)
         if start is None or t["target1"] is None:
             return None
         r0 = (t["target1"] - t["entry"]) / 2
-        if r0 <= 0 or bar.high < t["entry"] + start * r0:
+        if r0 <= 0:
             return None
         nd = 2 if t["asset_class"] == "stock" else 8
-        new_stop = round(bar.high - cfg.trailing_distance_r * r0, nd)
+        cands = []
+        if bar.high >= t["entry"] + start * r0:
+            cands.append(bar.high - cfg.trailing_distance_r * r0)
+        final = t["target2"] or t["target1"]
+        span = final - t["entry"]
+        if span > 0 and bar.high >= t["entry"] + PROFIT_LOCK_AT * span:
+            cands.append(t["entry"] + PROFIT_LOCK_KEEP * span)
+        if not cands:
+            return None
+        new_stop = round(max(cands), nd)
         return new_stop if new_stop > t["stop"] else None
 
     def _time_exit(self, t, bar: Bar, now: datetime) -> str | None:

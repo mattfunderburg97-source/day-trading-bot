@@ -97,11 +97,69 @@ def snapshot(day_gateways: dict, runners: list[TrendRunner], closes: dict[str, l
         for e in j.events(limit=300):
             events.append({"ts": e["ts"], "account": e["account"], "kind": e["kind"], "symbol": e["symbol"],
                            "detail": json.loads(e["detail"] or "{}")})
+    positions = open_positions(j, {r.gw.account for r in runners}) if j else []
+    goal = goal_progress(j, now, positions, sleeves) if j else None
     return {
         "mode": mode, "generated": now.isoformat(), "heartbeat": heartbeat or {},
+        "positions": positions, "goal": goal,
         "accounts": accounts, "sleeves": sleeves, "trades": trades, "events": events,
         "equity": equity_curves(runners), "benchmark": benchmark or [],
         "trend_start": _f(sum(r.gw.base_equity for r in runners)),
+    }
+
+
+def open_positions(j, trend_accounts: set[str]) -> list[dict]:
+    """Open day/paper trades (not the trend sleeves) with the autopilots' latest price."""
+    marks = j.marks()
+    out = []
+    for t in j.open_trades():
+        if t["account"] in trend_accounts:
+            continue
+        m = marks.get((t["account"], t["symbol"]))
+        px = m[0] if m else None
+        final = t["target2"] or t["target1"]
+        out.append({
+            "id": t["id"], "account": t["account"], "symbol": t["symbol"], "setup": t["setup"],
+            "opened_at": t["opened_at"], "qty": _f(t["remaining_qty"], 6), "entry": _f(t["entry"], 6),
+            "stop": _f(t["stop"], 6), "target": _f(final, 6), "price": _f(px, 6), "price_at": m[1] if m else None,
+            "unrealized": _f((px - t["entry"]) * t["remaining_qty"] + (t["realized"] or 0)) if px else None,
+            "to_target": _f((px - t["entry"]) / (final - t["entry"]), 3) if px and final and final > t["entry"] else None,
+        })
+    return out
+
+
+def goal_settings() -> dict:
+    """GOAL_PROFIT (dollars), GOAL_START (YYYY-MM-DD) and GOAL_DAYS from .env."""
+    import os
+    return {
+        "profit": float(os.environ.get("GOAL_PROFIT") or 0),
+        "start": (os.environ.get("GOAL_START") or "").strip(),
+        "days": int(os.environ.get("GOAL_DAYS") or 14),
+    }
+
+
+def goal_progress(j, now: datetime, positions: list[dict], sleeves: list[dict]) -> dict | None:
+    """Paper P&L since GOAL_START across every account: closed trades plus open positions."""
+    g = goal_settings()
+    if g["profit"] <= 0 or not g["start"]:
+        return None
+    from datetime import date, timedelta
+    start = date.fromisoformat(g["start"])
+    end = start + timedelta(days=g["days"])
+    rows = list(j.db.execute("SELECT pnl, r_multiple, account FROM trades WHERE status='closed' AND closed_at >= ?",
+                             (start.isoformat(),)))
+    realized = sum(r["pnl"] or 0 for r in rows)
+    wins = sum(1 for r in rows if (r["pnl"] or 0) > 0)
+    unreal = sum(p["unrealized"] or 0 for p in positions) + sum(x["unrealized"] or 0 for x in sleeves)
+    total = realized + unreal
+    elapsed = max((now.date() - start).days + 1, 1)
+    left = max((end - now.date()).days, 0)
+    return {
+        "target": g["profit"], "start": start.isoformat(), "end": end.isoformat(), "days": g["days"],
+        "realized": _f(realized), "unrealized": _f(unreal), "total": _f(total),
+        "closed": len(rows), "wins": wins, "days_left": left,
+        "per_day_now": _f(total / elapsed), "per_day_needed": _f((g["profit"] - total) / left) if left else None,
+        "accounts": sorted({p["account"] for p in positions} | {r["account"] for r in rows}),
     }
 
 

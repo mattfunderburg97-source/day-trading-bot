@@ -49,6 +49,13 @@ CREATE TABLE IF NOT EXISTS events (
     symbol TEXT,
     detail TEXT
 );
+CREATE TABLE IF NOT EXISTS marks (
+    account TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    price REAL NOT NULL,
+    ts TEXT NOT NULL,
+    PRIMARY KEY (account, symbol)
+);
 """
 
 MISTAKE_TAGS = {
@@ -102,6 +109,15 @@ class Journal:
             q += " WHERE account=?"
             args = (account,)
         return list(self.db.execute(q + " ORDER BY id DESC LIMIT ?", args + (limit,)))
+
+    # --- last prices (written by the autopilots, read by the dashboard) ---
+    def set_mark(self, account: str, symbol: str, price: float, ts: datetime | None = None):
+        self.db.execute("INSERT OR REPLACE INTO marks (account, symbol, price, ts) VALUES (?,?,?,?)",
+                        (account, symbol, float(price), _iso(ts or datetime.now(timezone.utc))))
+        self.db.commit()
+
+    def marks(self) -> dict[tuple[str, str], tuple[float, str]]:
+        return {(r["account"], r["symbol"]): (r["price"], r["ts"]) for r in self.db.execute("SELECT * FROM marks")}
 
     # --- trades ----------------------------------------------------------
     def open_trade(self, **f) -> int:

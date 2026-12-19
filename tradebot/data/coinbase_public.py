@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
@@ -23,8 +24,15 @@ class CoinbasePublicData:
 
     def _http_get(self, url: str) -> dict:
         req = urllib.request.Request(url, headers={"User-Agent": "tradebot/0.1"})
-        with urllib.request.urlopen(req, timeout=self.timeout) as r:
-            return json.loads(r.read())
+        for attempt in range(3):   # back off on rate limits (many symbols per loop)
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                    return json.loads(r.read())
+            except urllib.error.HTTPError as e:
+                if e.code != 429 or attempt == 2:
+                    raise
+                time.sleep(1.5 * (attempt + 1))
+        raise RuntimeError("unreachable")
 
     def bars(self, product: str, minutes: int, count: int = 300, end: datetime | None = None) -> list[Bar]:
         """Most recent `count` CLOSED bars (max 350 per call), oldest first."""

@@ -88,6 +88,9 @@ class AccountState:
         )
 
 
+FIXED_TARGET_SETUPS = {"J: ceiling target"}
+
+
 class RiskManager:
     def __init__(self, cfg: RiskConfig | None = None):
         self.cfg = cfg or RiskConfig()
@@ -153,6 +156,8 @@ class RiskManager:
         nd = 2 if sig.asset_class is AssetClass.STOCK else 8
         stop = round(sig.entry * (1 - floor), nd)
         target = round(max(sig.target2 or 0.0, sig.entry + 2 * (sig.entry - stop)), nd)
+        if sig.setup in FIXED_TARGET_SETUPS and sig.target2:
+            target = sig.target2   # the target is a chart level (e.g. the average ceiling): keep it
         note = f"stop widened from {sig.stop:g} to {stop:g} ({floor:.2%} floor)"
         return replace(sig, stop=stop, target2=target), note
 

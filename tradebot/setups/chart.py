@@ -105,7 +105,69 @@ def donchian_breakout(bars, symbol, asset, hold_hours=None):
     return _signal(bars, symbol, asset, setup, f"close {bars[-1].close:.6g} above 20-bar high {hi:.6g}", hold_hours)
 
 
+def pivots(bars: Sequence[Bar], k: int = 3) -> tuple[list[float], list[float]]:
+    """Swing highs and lows: a bar whose high (low) beats the k bars on each side.
+    Only bars with k bars after them count, so the result never peeks at the future."""
+    highs, lows = [], []
+    for i in range(k, len(bars) - k):
+        win = bars[i - k:i + k + 1]
+        # the extreme of its window, and strictly beyond the bars before it (a tie counts once)
+        if bars[i].high == max(b.high for b in win) and bars[i].high > max(b.high for b in win[:k]):
+            highs.append(bars[i].high)
+        if bars[i].low == min(b.low for b in win) and bars[i].low < min(b.low for b in win[:k]):
+            lows.append(bars[i].low)
+    return highs, lows
+
+
+CEILING_LOOKBACK = 120   # bars the ceiling and floor are measured over
+CEILING_PIVOTS = 5       # average of the last N swing highs (lows)
+CEILING_MIN_R = 1.0      # the ceiling must be at least 1R above entry
+
+
+def ceiling_target(bars, symbol, asset, hold_hours=None):
+    """J: buy the bounce off the average floor, take profit at the average ceiling.
+
+    Ceiling = mean of the last 5 swing highs over 120 bars; floor = mean of the last 5 swing
+    lows. Entry: the previous bar dipped into the bottom quarter of that channel and the last
+    bar closed green, back up, still in the lower half. Stop: below the dip (or the floor),
+    less half an ATR. Target: the ceiling, where the gateway sells everything automatically.
+    """
+    setup = "J: ceiling target"
+    if len(bars) < 60:
+        return None, f"need 60 bars, have {len(bars)}"
+    win = bars[-CEILING_LOOKBACK:]
+    highs, lows = pivots(win)
+    if len(highs) < 3 or len(lows) < 3:
+        return None, "not enough swing highs/lows to measure a channel"
+    ceiling = sum(highs[-CEILING_PIVOTS:]) / len(highs[-CEILING_PIVOTS:])
+    floor = sum(lows[-CEILING_PIVOTS:]) / len(lows[-CEILING_PIVOTS:])
+    width = ceiling - floor
+    a = atr(bars, 14)[-1]
+    if not a or width <= 2 * a:
+        return None, "channel too narrow (under 2 ATR)"
+    last, prev = bars[-1], bars[-2]
+    if prev.low > floor + 0.25 * width:
+        return None, "no dip into the bottom quarter of the channel"
+    if not (last.green and last.close > prev.close):
+        return None, "no green bounce bar"
+    if last.close > floor + 0.5 * width:
+        return None, "already past the middle of the channel"
+    nd = 2 if asset is AssetClass.STOCK else 8
+    entry = round(last.close, nd)
+    stop = round(min(min(b.low for b in bars[-3:]), floor) - 0.5 * a, nd)
+    target = round(ceiling, nd)
+    if stop <= 0 or stop >= entry:
+        return None, "bad stop"
+    rr = (target - entry) / (entry - stop)
+    if rr < CEILING_MIN_R:
+        return None, f"ceiling only {rr:.1f}R away"
+    return Signal(symbol=symbol, asset_class=asset, setup=setup, entry=entry, stop=stop, target2=target,
+                  ts=last.ts, time_stop_hours=hold_hours,
+                  reason=f"bounce off floor {floor:.6g}; avg ceiling {ceiling:.6g} is {rr:.1f}R away"), "signal"
+
+
 Strategy = Callable[..., tuple]
 CHART_STRATEGIES: dict[str, Strategy] = {
     "E": ema_cross, "F": rsi_reversion, "G": bollinger_bounce, "H": macd_cross, "I": donchian_breakout,
+    "J": ceiling_target,
 }

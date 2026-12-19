@@ -161,18 +161,19 @@ def cmd_run(a) -> int:
         for sym in all_syms:
             scan = sym in scan_syms
             try:
+                m5 = data.bars(sym, 5, 300) if data else (batch.get(sym) or [])
+                if not m5 or seen.get(sym) == m5[-1].ts:
+                    continue   # no new closed bar: skip the slower 15m/1h fetches too
                 if data:
-                    m5 = data.bars(sym, 5, 300)
-                    results = scan_crypto(sym, m5, data.bars(sym, 15, 200), data.bars(sym, 60, 100)) if scan else []
+                    results = scan_crypto(sym, m5, data.bars(sym, 15, 200), data.bars(sym, 60, 200)) if scan else []
                 else:
-                    m5 = batch.get(sym) or []
                     results = scan_stock(sym, m5) if scan else []
             except Exception as e:  # network hiccup or odd symbol: skip this round
                 print(f"{now:%H:%M} {sym}: data error {e}")
                 continue
-            if not m5 or seen.get(sym) == m5[-1].ts:
-                continue
             seen[sym] = m5[-1].ts
+            if sym in open_syms:
+                j.set_mark(gw.account, sym, m5[-1].close, bar_close(m5[-1]))
             for act in gw.on_bar(sym, m5[-1], bar_close(m5[-1])):
                 print(f"{now:%H:%M} {act}")
             for _, sig, _why in results:
@@ -300,7 +301,7 @@ def cmd_backtest_history(a) -> int:
         warm = 80 if asset is AssetClass.STOCK else 300
         fired: set = set()
         for i in range(warm, len(bars)):
-            window = bars[max(0, i - 600): i + 1]
+            window = bars[max(0, i - (600 if asset is AssetClass.STOCK else 1500)): i + 1]
             now = bar_close(bars[i])
             gw.on_bar(sym.upper(), bars[i], now)
             res = (scan_crypto(sym.upper(), window, setups=setups) if asset is AssetClass.CRYPTO

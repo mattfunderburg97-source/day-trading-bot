@@ -52,6 +52,17 @@ Last updated: 2026-12-19.
 - [x] **Crypto fee rate**: set to Alpaca's tier-1 taker fee, `CRYPTO_FEE_RATE=0.0025` (0.25%/side;
       the bot uses market orders). Stocks: `STOCK_FEE_RATE=0` (Alpaca is commission-free). (2026-12-19)
 
+### Data-gathering sprint (2026-12-19 to 2027-01-02)
+- [x] Universes widened to `crypto top50` and `stocks SPY QQQ AAPL NVDA TSLA active50`
+- [x] Paper profit goal on the dashboard: `GOAL_PROFIT=10000` over 14 days from 2026-12-19 (progress, pace, per-day needed)
+- [x] Dashboard works on a phone: goal tracker, open-position cards (stop / entry / now / target), live open P&L
+- [x] Strategy J, ceiling target: buy the bounce off the average floor, sell everything at the average ceiling
+      (mean of the last 5 swing highs). Stocks on 5-min bars, crypto on 1-hour bars.
+- [x] Profit lock (explore): 75% of the way to the target, the stop moves up to bank half the move
+- [x] Copy-trading research: `docs/research/COPY_TRADING.md` (Fomo has no API; Hyperliquid is the copyable source)
+- [ ] Phone access: `DASHBOARD_HOST=0.0.0.0` + a Windows Firewall rule for port 8787 (private networks), your call
+- [ ] Copy-trading add-on (setup K, Hyperliquid addresses), if you want it built
+
 ## To do: needs you
 
 - [ ] **Move the journal out of OneDrive (recommended).** `journal.db` (SQLite) sits in the OneDrive-synced

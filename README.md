@@ -199,3 +199,18 @@ CRYPTO_FEE_RATE=0.005             # your real per-side fee
   autopilot manages their exits.
 - `tradebot backtest-history crypto BTC-USD ETH-USD --days 14 [--setups EFGHI] [--profile explore]`
 - Why these features: `docs/research/OPEN_SOURCE_BOTS.md`.
+
+### Strategy J (ceiling target), profit goal and the phone dashboard
+
+- **J: ceiling target** measures a channel: the *ceiling* is the average of the last 5 swing highs and
+  the *floor* the average of the last 5 swing lows (over 120 bars). It buys when price dips into the bottom
+  quarter of the channel and closes back up on a green bar, puts the stop under the dip, and sells
+  everything automatically at the ceiling. Stocks use 5-minute bars, crypto uses 1-hour bars (bigger moves
+  per trade, so fees take less of each one).
+- **Profit lock** (explore profile): once a trade is 75% of the way to its final target, the stop moves up
+  to lock in half of that move, on top of the trailing stop.
+- **Goal tracker:** `GOAL_PROFIT`, `GOAL_START` and `GOAL_DAYS` in `.env` add a progress bar to the top of
+  the dashboard: closed P&L plus open P&L, pace, and dollars per day still needed.
+- **Phone:** the dashboard lays out for phones. To open it from a phone on the same Wi-Fi, set
+  `DASHBOARD_HOST=0.0.0.0`, allow port 8787 in Windows Firewall (private networks only) and open
+  `http://<this PC's IP>:8787`.

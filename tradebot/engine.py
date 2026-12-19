@@ -11,6 +11,8 @@ from .setups.chart import CHART_STRATEGIES
 
 RULEBOOK_SETUPS = "ABC"
 CRYPTO_CHART_HOLD_HOURS = 12.0   # chart-strategy crypto trades close after 12 h if nothing else hit
+CRYPTO_HOURLY = "J"              # crypto strategies that run on 1-hour bars (moves big enough to beat fees)
+CRYPTO_HOURLY_HOLD_HOURS = 48.0
 
 
 def enabled_setups() -> str:
@@ -50,8 +52,8 @@ def scan_stock(symbol: str, m5: Sequence[Bar], spy: Sequence[Bar] | None = None,
 
 def scan_crypto(symbol: str, m5: Sequence[Bar], m15: Sequence[Bar] | None = None,
                 h1: Sequence[Bar] | None = None, setups: str | None = None) -> list[tuple[str, Signal | None, str]]:
-    """Crypto: B on 5-minute bars, C on 1h/15m, chart strategies on 15-minute bars
-    (bigger moves per trade, so fees eat less of each one)."""
+    """Crypto: B on 5-minute bars, C on 1h/15m, chart strategies on 15-minute bars and J
+    (ceiling target) on 1-hour bars: bigger moves per trade, so fees eat less of each one."""
     setups = enabled_setups() if setups is None else setups
     m15 = m15 if m15 is not None else resample(m5, 15)
     h1 = h1 if h1 is not None else resample(m5, 60)
@@ -62,7 +64,10 @@ def scan_crypto(symbol: str, m5: Sequence[Bar], m15: Sequence[Bar] | None = None
     if "C" in setups:
         sig, why = range_support_bounce(h1, m15, symbol)
         out.append(("C: Range bounce", sig, why))
-    out += _chart(setups, m15, symbol, AssetClass.CRYPTO, hold_hours=CRYPTO_CHART_HOLD_HOURS)
+    fast = "".join(x for x in setups if x not in CRYPTO_HOURLY)
+    slow = "".join(x for x in setups if x in CRYPTO_HOURLY)
+    out += _chart(fast, m15, symbol, AssetClass.CRYPTO, hold_hours=CRYPTO_CHART_HOLD_HOURS)
+    out += _chart(slow, h1, symbol, AssetClass.CRYPTO, hold_hours=CRYPTO_HOURLY_HOLD_HOURS)
     return out
 
 

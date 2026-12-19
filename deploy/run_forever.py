@@ -180,7 +180,9 @@ def build_children() -> list[Child]:
         load_dotenv(ROOT / ".env")
     except Exception as e:  # the daemon still loads .env itself
         log(f"warning: could not read .env ({e}); running the daemon only")
-    children = [Child("daemon", ["daemon"], DAEMON_LOG, stop_all_on_clean_exit=True)]
+    # DASHBOARD_HOST=0.0.0.0 opens the dashboard to your home network (phone on the same Wi-Fi).
+    host = os.environ.get("DASHBOARD_HOST", "").strip() or "127.0.0.1"
+    children = [Child("daemon", ["daemon", "--host", host], DAEMON_LOG, stop_all_on_clean_exit=True)]
     for spec in autopilot_specs(os.environ.get("TRADEBOT_AUTOPILOTS", "")):
         children.append(Child(f"autopilot-{spec[0]}", ["run", *spec, "--auto"],
                               ROOT / f"autopilot-{spec[0]}.log"))
