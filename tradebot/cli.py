@@ -49,15 +49,23 @@ def _trade_alert():
     return n.send if n.enabled else None
 
 
-def _gateway(asset: AssetClass, broker_name: str, auto: bool, j: Journal, alert=None) -> OrderGateway:
+def _gateway(asset: AssetClass, broker_name: str | None, auto: bool, j: Journal, alert=None) -> OrderGateway:
     risk = RiskManager(risk_config_from_env())
     if asset is AssetClass.CRYPTO:
         broker = CoinbaseBroker(dry_run=True, fee_rate=risk.cfg.crypto_fee_rate)
         equity, account, ttl = env_float("CRYPTO_PAPER_EQUITY", 3000), "coinbase", 30
     else:
+        # None = TRADEBOT_STOCK_BROKER from .env (paper | alpaca | webull), so the
+        # autopilot and the manual buy/sell/close commands always share one broker.
+        broker_name = broker_name or os.environ.get("TRADEBOT_STOCK_BROKER", "paper").strip() or "paper"
         if broker_name == "webull":
             from .brokers.webull_sandbox import WebullSandboxBroker
             broker = WebullSandboxBroker()
+        elif broker_name == "alpaca":
+            from .brokers.alpaca_paper import AlpacaPaperBroker
+            # the gateway watches stops itself (every bar), so no resting stop order
+            # can hold shares or outlive a restart and fight the gateway's own exit
+            broker = AlpacaPaperBroker("webull-alpaca", server_stops=False)
         else:
             broker = PaperBroker("webull-paper")
         equity, account, ttl = env_float("STOCK_PAPER_EQUITY", 10000), "webull", 10
@@ -217,7 +225,7 @@ def cmd_buy(a) -> int:
                  ts=datetime.now(timezone.utc), reason=a.note or "manual paper trade",
                  time_stop_hours=a.hours)
     j = _journal()
-    gw = _gateway(asset, "paper", True, j, alert=_trade_alert())
+    gw = _gateway(asset, None, True, j, alert=_trade_alert())
     d = gw.submit(sig, who="Matthew (manual paper)")
     print(trade_card(d.plan.signal if d.plan else sig, d))
     if d.approved:
@@ -237,7 +245,7 @@ def cmd_sell(a) -> int:
         print(f"trade #{a.trade_id} is on {t['account']}; manual sell covers the day-trading accounts only")
         return 2
     asset = accounts[t["account"]]
-    gw = _gateway(asset, "paper", True, j, alert=_trade_alert())
+    gw = _gateway(asset, None, True, j, alert=_trade_alert())
     price = a.price if a.price else _last_price(asset, t["symbol"])
     print(gw.reduce(t["id"], t["remaining_qty"], price, a.reason))
     return 0
@@ -376,7 +384,7 @@ def cmd_status(a) -> int:
     j = _journal()
     now = datetime.now(timezone.utc)
     for asset in (AssetClass.STOCK, AssetClass.CRYPTO):
-        gw = _gateway(asset, "paper", True, j)
+        gw = _gateway(asset, None, True, j)
         s = gw.state(now)
         blocks = gw.risk.account_blocks(s, now)
         print(f"{s.account:9} equity ${s.equity:,.2f}  day P&L ${s.day_pnl:+.2f}  trades {s.trades_today}/"
@@ -389,7 +397,7 @@ def cmd_status(a) -> int:
 def cmd_kill(a) -> int:
     j = _journal()
     for asset in (AssetClass.STOCK, AssetClass.CRYPTO):
-        _gateway(asset, "paper", True, j).kill(a.reason)
+        _gateway(asset, None, True, j).kill(a.reason)
     for r in _trend_runners(j, broker_name="paper"):
         r.gw.kill(a.reason)
     print("kill switch on for today (all accounts). Open paper positions are closed on their next bar "
@@ -401,7 +409,7 @@ def cmd_resume(a) -> int:
     j = _journal()
     gws = {r.gw.account: r.gw for r in _trend_runners(j, broker_name="paper")}
     for asset in (AssetClass.STOCK, AssetClass.CRYPTO):
-        gw = _gateway(asset, "paper", True, j)
+        gw = _gateway(asset, None, True, j)
         gws[gw.account] = gw
     if a.account not in gws:
         print(f"unknown account {a.account!r}; choose from {sorted(gws)}")
@@ -481,7 +489,7 @@ def cmd_daemon(a) -> int:
     alerts: queue.Queue = queue.Queue()
     day = {}
     for asset in (AssetClass.STOCK, AssetClass.CRYPTO):
-        gw = _gateway(asset, "paper", True, j)
+        gw = _gateway(asset, None, True, j)
         gw.alert = lambda text: notifier.send(text, key=None)
         day[asset] = gw
     runners = _trend_runners(j, alert=lambda text: notifier.send(text, key=None), broker_name=a.broker)
@@ -564,8 +572,9 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("market", choices=["crypto", "stocks"])
     r.add_argument("symbols", nargs="*")
     r.add_argument("--auto", action="store_true", help="paper autopilot (rulebook stage 1): no y/N prompt")
-    r.add_argument("--broker", choices=["paper", "webull"], default="paper",
-                   help="stocks only: local paper sim or Webull sandbox")
+    r.add_argument("--broker", choices=["paper", "alpaca", "webull"], default=None,
+                   help="stocks only: local paper sim, Alpaca PAPER, or Webull sandbox "
+                        "(default: TRADEBOT_STOCK_BROKER or paper)")
     r.add_argument("--interval", type=int, default=60)
     r.add_argument("--once", action="store_true")
     r.set_defaults(fn=cmd_run)

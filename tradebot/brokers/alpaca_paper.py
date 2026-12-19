@@ -39,7 +39,8 @@ class AlpacaPaperBroker:
     mode = "paper"
 
     def __init__(self, name: str = "alpaca-paper", key_id: str | None = None, secret: str | None = None,
-                 base_url: str = PAPER_HOST, request=None, poll_seconds: float = 0.5, polls: int = 10):
+                 base_url: str = PAPER_HOST, request=None, poll_seconds: float = 0.5, polls: int = 10,
+                 server_stops: bool = True):
         assert_paper_host(base_url)
         self.name = name
         self.base_url = base_url.rstrip("/")
@@ -50,6 +51,7 @@ class AlpacaPaperBroker:
         self._request = request or self._http
         self.poll_seconds, self.polls = poll_seconds, polls
         self._stop_orders: dict[str, str] = {}
+        self.server_stops = server_stops   # False: no resting stop orders; the gateway exits
 
     @property
     def is_paper(self) -> bool:
@@ -106,8 +108,8 @@ class AlpacaPaperBroker:
         return Fill(sig.symbol, "BUY", plan.quantity, px, 0.0, str(o.get("id", "")), status)
 
     def update_stop(self, symbol: str, qty: float, stop: float) -> None:
-        if "-" in symbol:
-            return   # crypto: the gateway watches the stop
+        if "-" in symbol or not self.server_stops:
+            return   # crypto (or server_stops off): the gateway watches the stop
         self._cancel_stop(symbol)
         o = self._request("POST", "/v2/orders", {
             "symbol": symbol, "qty": f"{int(qty)}", "side": "sell", "type": "stop",

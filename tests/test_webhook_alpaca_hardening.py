@@ -194,3 +194,30 @@ def test_notifier_dedupes_and_never_raises():
     assert n.send("x", wait=True) is True
     assert n.send("x") is False
     assert Notifier("").send("x") is False
+
+
+def test_alpaca_without_server_stops_only_sends_market_orders():
+    # stocks autopilot mode: the gateway watches the stop, Alpaca only sees buys/sells
+    fake = FakeAlpaca()
+    b = AlpacaPaperBroker(request=fake, poll_seconds=0, server_stops=False)
+    sig = Signal("SPY", AssetClass.STOCK, "J: ceiling target", 100.0, 98.0)
+    b.place_entry(OrderPlan(sig, 3, 6, 300))
+    b.update_stop("SPY", 3, 100.0)
+    b.place_exit("SPY", 3, 104.0, "target")
+    assert [c[2]["type"] for c in fake.calls if c[0] == "POST"] == ["market", "market"]
+    assert not any(c[0] == "DELETE" for c in fake.calls)
+
+
+def test_stock_broker_comes_from_env(monkeypatch, tmp_path):
+    from tradebot import cli
+    from tradebot.brokers import PaperBroker
+    from tradebot.journal import Journal
+    j = Journal(str(tmp_path / "j.db"))
+    monkeypatch.delenv("TRADEBOT_STOCK_BROKER", raising=False)
+    assert isinstance(cli._gateway(AssetClass.STOCK, None, True, j).broker, PaperBroker)
+    monkeypatch.setenv("TRADEBOT_STOCK_BROKER", "alpaca")
+    monkeypatch.setenv("APCA_API_KEY_ID", "test-id")
+    monkeypatch.setenv("APCA_API_SECRET_KEY", "test-secret")
+    b = cli._gateway(AssetClass.STOCK, None, True, j).broker
+    assert isinstance(b, AlpacaPaperBroker) and b.server_stops is False
+    assert isinstance(cli._gateway(AssetClass.STOCK, "paper", True, j).broker, PaperBroker)
