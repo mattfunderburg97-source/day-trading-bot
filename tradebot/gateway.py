@@ -99,6 +99,7 @@ class OrderGateway:
         if not d.approved:
             return d
         plan = d.plan
+        sig = plan.signal   # the risk gate may have adjusted it (explore profile stop floor)
         if self.approver is not None and not self.approver(plan):
             self._log("declined", sig.symbol, now, setup=sig.setup)
             return Decision(False, ["not approved by Matthew (no reply = no trade)"], plan)
@@ -173,6 +174,10 @@ class OrderGateway:
                 continue
             if t["target1"] is None:  # swing setup: no partial or final target
                 pass
+            elif t["target2"] and t["target2"] <= t["target1"] and bar.high >= t["target2"]:
+                # final target at or below 2R (allowed by the explore profile): take it all there
+                actions.append(self._exit(tid, t["remaining_qty"], t["target2"], "final target", now))
+                continue
             elif not t["took_partial"] and bar.high >= t["target1"]:
                 half = t["remaining_qty"] / 2
                 half = float(int(half)) if t["asset_class"] == "stock" else round(half, 6)
@@ -191,7 +196,27 @@ class OrderGateway:
                 )
                 if reason:
                     actions.append(self._exit(tid, t["remaining_qty"], bar.close, reason, now))
+                    continue
+                trail = self._trailing_stop(t, bar)
+                if trail is not None:
+                    self.move_stop(tid, trail, now)
+                    actions.append(f"#{tid} {symbol}: trailing stop raised to {trail:g}")
         return actions
+
+    def _trailing_stop(self, t, bar: Bar) -> float | None:
+        """Freqtrade-style trailing stop for day trades: once the high is trailing_start_r R above
+        entry, keep the stop trailing_distance_r R below the high. Only ever raises the stop.
+        1R comes from the journal's 2R target (target1 = entry + 2R)."""
+        cfg = self.risk.cfg
+        start = getattr(cfg, "trailing_start_r", None)
+        if start is None or t["target1"] is None:
+            return None
+        r0 = (t["target1"] - t["entry"]) / 2
+        if r0 <= 0 or bar.high < t["entry"] + start * r0:
+            return None
+        nd = 2 if t["asset_class"] == "stock" else 8
+        new_stop = round(bar.high - cfg.trailing_distance_r * r0, nd)
+        return new_stop if new_stop > t["stop"] else None
 
     def _time_exit(self, t, bar: Bar, now: datetime) -> str | None:
         close_time = bar.ts + timedelta(minutes=5)

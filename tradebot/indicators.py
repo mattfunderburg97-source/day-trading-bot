@@ -79,3 +79,77 @@ def _merge(bs: list[Bar]) -> Bar:
         close=bs[-1].close,
         volume=sum(b.volume for b in bs),
     )
+
+
+# --- extra indicators for the chart-strategy library (setups/chart.py) ------
+def sma(values: Sequence[float], period: int) -> list[float | None]:
+    out: list[float | None] = []
+    s = 0.0
+    for i, v in enumerate(values):
+        s += v
+        if i >= period:
+            s -= values[i - period]
+        out.append(s / period if i + 1 >= period else None)
+    return out
+
+
+def rsi(values: Sequence[float], period: int = 14) -> list[float | None]:
+    """Wilder's RSI."""
+    out: list[float | None] = [None] * len(values)
+    if len(values) <= period:
+        return out
+    gains = losses = 0.0
+    for i in range(1, period + 1):
+        d = values[i] - values[i - 1]
+        gains += max(d, 0.0)
+        losses += max(-d, 0.0)
+    ag, al = gains / period, losses / period
+    out[period] = 100.0 if al == 0 else 100 - 100 / (1 + ag / al)
+    for i in range(period + 1, len(values)):
+        d = values[i] - values[i - 1]
+        ag = (ag * (period - 1) + max(d, 0.0)) / period
+        al = (al * (period - 1) + max(-d, 0.0)) / period
+        out[i] = 100.0 if al == 0 else 100 - 100 / (1 + ag / al)
+    return out
+
+
+def atr(bars: Sequence[Bar], period: int = 14) -> list[float | None]:
+    """Wilder's average true range."""
+    out: list[float | None] = [None] * len(bars)
+    trs = []
+    for i, b in enumerate(bars):
+        tr = b.high - b.low if i == 0 else max(b.high - b.low, abs(b.high - bars[i - 1].close),
+                                               abs(b.low - bars[i - 1].close))
+        trs.append(tr)
+        if i + 1 == period:
+            out[i] = sum(trs) / period
+        elif i + 1 > period:
+            out[i] = (out[i - 1] * (period - 1) + tr) / period
+    return out
+
+
+def bollinger(values: Sequence[float], period: int = 20, k: float = 2.0):
+    """(middle, upper, lower) lists; None until `period` values."""
+    mid = sma(values, period)
+    up: list[float | None] = []
+    lo: list[float | None] = []
+    for i, m in enumerate(mid):
+        if m is None:
+            up.append(None)
+            lo.append(None)
+            continue
+        w = values[i + 1 - period: i + 1]
+        sd = (sum((x - m) ** 2 for x in w) / period) ** 0.5
+        up.append(m + k * sd)
+        lo.append(m - k * sd)
+    return mid, up, lo
+
+
+def macd(values: Sequence[float], fast: int = 12, slow: int = 26, signal: int = 9):
+    """(macd_line, signal_line) lists; None while warming up."""
+    ef, es = ema(values, fast), ema(values, slow)
+    line = [f - s if f is not None and s is not None else None for f, s in zip(ef, es)]
+    first = next((i for i, v in enumerate(line) if v is not None), len(line))
+    sig_part = ema([v for v in line[first:]], signal)
+    sig = [None] * first + sig_part
+    return line, sig

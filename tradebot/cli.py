@@ -10,8 +10,8 @@ from datetime import datetime, timezone
 
 from .brokers import PaperBroker
 from .brokers.coinbase import CoinbaseBroker
-from .config import RiskConfig, env_float, load_dotenv
-from .engine import bar_close, scan_crypto, scan_stock, trade_card
+from .config import RiskConfig, env_float, load_dotenv, risk_config_from_env
+from .engine import bar_close, enabled_setups, scan_crypto, scan_stock, trade_card
 from .gateway import OrderGateway
 from .journal import MISTAKE_TAGS, Journal
 from .models import AssetClass, OrderPlan
@@ -41,8 +41,16 @@ def _prompt_approver(timeout_min: float):
     return approve
 
 
-def _gateway(asset: AssetClass, broker_name: str, auto: bool, j: Journal) -> OrderGateway:
-    risk = RiskManager(RiskConfig())
+def _trade_alert():
+    """Discord/ntfy alert on every paper entry and exit (TRADE_ALERTS=0 turns it off)."""
+    if os.environ.get("TRADE_ALERTS", "1").strip() == "0":
+        return None
+    n = _notifier()
+    return n.send if n.enabled else None
+
+
+def _gateway(asset: AssetClass, broker_name: str, auto: bool, j: Journal, alert=None) -> OrderGateway:
+    risk = RiskManager(risk_config_from_env())
     if asset is AssetClass.CRYPTO:
         broker = CoinbaseBroker(dry_run=True, fee_rate=risk.cfg.crypto_fee_rate)
         equity, account, ttl = env_float("CRYPTO_PAPER_EQUITY", 3000), "coinbase", 30
@@ -55,7 +63,7 @@ def _gateway(asset: AssetClass, broker_name: str, auto: bool, j: Journal) -> Ord
         equity, account, ttl = env_float("STOCK_PAPER_EQUITY", 10000), "webull", 10
     return OrderGateway(account, asset, broker, j, equity, risk,
                         approver=None if auto else _prompt_approver(ttl),
-                        who="Claude (paper autopilot)" if auto else "Claude (approved)")
+                        who="Claude (paper autopilot)" if auto else "Claude (approved)", alert=alert)
 
 
 # --- commands ---------------------------------------------------------------
@@ -124,33 +132,42 @@ def _print_scan(sym, results, gw: OrderGateway) -> None:
 
 
 def cmd_run(a) -> int:
+    from .universe import Universe
     j = _journal()
     asset = AssetClass.CRYPTO if a.market == "crypto" else AssetClass.STOCK
-    gw = _gateway(asset, a.broker, a.auto, j)
+    gw = _gateway(asset, a.broker, a.auto, j, alert=_trade_alert() if a.auto else None)
+    uni = Universe(a.symbols or (CRYPTO_DEFAULT if asset is AssetClass.CRYPTO else []), a.market)
+    if not uni.fixed and not uni.dynamic:
+        print("give stock symbols (or activeN, e.g. active15)")
+        return 2
     print(f"Running {a.market} on {gw.broker.name} ({gw.broker.mode}); "
-          f"{'paper autopilot' if a.auto else 'every entry needs your y/N'}. Ctrl-C to stop.")
+          f"{'paper autopilot' if a.auto else 'every entry needs your y/N'}; risk profile {gw.risk.cfg.profile}; "
+          f"setups {enabled_setups()}. Ctrl-C to stop.")
+    data = None
     if asset is AssetClass.CRYPTO:
         from .data import CoinbasePublicData
         data = CoinbasePublicData()
-        symbols = a.symbols or CRYPTO_DEFAULT
     else:
-        from .data.stocks import stock_bars
-        symbols = a.symbols
-        if not symbols:
-            print("give stock symbols")
-            return 2
+        from .data.stocks import stock_bars_many
     seen: dict[str, datetime] = {}
+    fired: set = set()
     while True:
         now = datetime.now(timezone.utc)
-        for sym in symbols:
+        scan_syms = uni.symbols()
+        # Also manage open trades in this account (e.g. a manual `tradebot buy`) that aren't scanned.
+        open_syms = [t["symbol"] for t in j.open_trades(gw.account)]
+        all_syms = scan_syms + [s for s in open_syms if s not in scan_syms]
+        batch = {} if data else stock_bars_many(all_syms)
+        for sym in all_syms:
+            scan = sym in scan_syms
             try:
-                if asset is AssetClass.CRYPTO:
+                if data:
                     m5 = data.bars(sym, 5, 300)
-                    results = scan_crypto(sym, m5, data.bars(sym, 15, 20), data.bars(sym, 60, 100))
+                    results = scan_crypto(sym, m5, data.bars(sym, 15, 200), data.bars(sym, 60, 100)) if scan else []
                 else:
-                    m5 = stock_bars(sym)
-                    results = scan_stock(sym, m5)
-            except Exception as e:  # network hiccup: skip this round
+                    m5 = batch.get(sym) or []
+                    results = scan_stock(sym, m5) if scan else []
+            except Exception as e:  # network hiccup or odd symbol: skip this round
                 print(f"{now:%H:%M} {sym}: data error {e}")
                 continue
             if not m5 or seen.get(sym) == m5[-1].ts:
@@ -160,6 +177,10 @@ def cmd_run(a) -> int:
                 print(f"{now:%H:%M} {act}")
             for _, sig, _why in results:
                 if sig:
+                    key = (sym, sig.setup, sig.ts)
+                    if key in fired:   # a 15-min signal is seen on three 5-min loops: act once
+                        continue
+                    fired.add(key)
                     d = gw.submit(sig, now)
                     print(trade_card(sig, d))
         if a.once:
@@ -167,12 +188,137 @@ def cmd_run(a) -> int:
         time.sleep(a.interval)
 
 
+def _last_price(asset: AssetClass, symbol: str) -> float:
+    if asset is AssetClass.CRYPTO:
+        from .data import CoinbasePublicData
+        return CoinbasePublicData().last_price(symbol)
+    from .alpaca import AlpacaClient
+    if AlpacaClient.configured():
+        return AlpacaClient().stock_latest_price(symbol)
+    from .data.stocks import stock_bars
+    return stock_bars(symbol)[-1].close
+
+
+def cmd_buy(a) -> int:
+    """Manual paper entry (Freqtrade's forcebuy): your symbol, your stop and target, through the risk gate."""
+    from .models import Signal
+    asset = AssetClass.CRYPTO if a.market == "crypto" else AssetClass.STOCK
+    sym = a.symbol.upper()
+    price = a.price if a.price else _last_price(asset, sym)
+    if not price or price != price:
+        print(f"no price for {sym}")
+        return 2
+    nd = 2 if asset is AssetClass.STOCK else 8
+    stop = a.stop if a.stop is not None else price * (1 - a.stop_pct / 100)
+    r = price - stop
+    target = a.target if a.target is not None else price + a.target_r * r
+    sig = Signal(sym, asset, "M: manual", round(price, nd), round(stop, nd), target2=round(target, nd),
+                 ts=datetime.now(timezone.utc), reason=a.note or "manual paper trade",
+                 time_stop_hours=a.hours)
+    j = _journal()
+    gw = _gateway(asset, "paper", True, j, alert=_trade_alert())
+    d = gw.submit(sig, who="Matthew (manual paper)")
+    print(trade_card(d.plan.signal if d.plan else sig, d))
+    if d.approved:
+        print("The running autopilot for this market manages the exit (stop, target, trailing stop).")
+    return 0 if d.approved else 1
+
+
+def cmd_sell(a) -> int:
+    """Manual paper exit (Freqtrade's forceexit) at the current price."""
+    j = _journal()
+    t = j.get(a.trade_id)
+    if not t or t["status"] != "open":
+        print(f"trade #{a.trade_id} is not open")
+        return 2
+    accounts = {"coinbase": AssetClass.CRYPTO, "webull": AssetClass.STOCK}
+    if t["account"] not in accounts:
+        print(f"trade #{a.trade_id} is on {t['account']}; manual sell covers the day-trading accounts only")
+        return 2
+    asset = accounts[t["account"]]
+    gw = _gateway(asset, "paper", True, j, alert=_trade_alert())
+    price = a.price if a.price else _last_price(asset, t["symbol"])
+    print(gw.reduce(t["id"], t["remaining_qty"], price, a.reason))
+    return 0
+
+
+def cmd_positions(a) -> int:
+    j = _journal()
+    rows = [t for acct in ("coinbase", "webull") for t in j.open_trades(acct)]
+    if not rows:
+        print("no open day-trading positions")
+        return 0
+    print(f"{'id':>4} {'account':9} {'symbol':10} {'setup':22} {'qty':>12} {'entry':>12} {'stop':>12} {'target':>12}")
+    for t in rows:
+        print(f"{t['id']:4d} {t['account']:9} {t['symbol']:10} {t['setup'][:22]:22} {t['remaining_qty']:12g} "
+              f"{t['entry']:12g} {t['stop']:12g} {(t['target2'] or 0):12g}")
+    return 0
+
+
+def _history_bars(asset: AssetClass, symbol: str, days: int) -> list:
+    """5-minute bars for the last `days` days: Coinbase public candles (crypto) or Alpaca IEX (stocks)."""
+    from datetime import timedelta
+    from .models import Bar
+    if asset is AssetClass.CRYPTO:
+        from .data import CoinbasePublicData
+        data = CoinbasePublicData()
+        end = datetime.now(timezone.utc)
+        out: dict = {}
+        need = days * 288
+        while len(out) < need:
+            chunk = data.bars(symbol, 5, 300, end=end)
+            if not chunk:
+                break
+            for b in chunk:
+                out[b.ts] = b
+            end = chunk[0].ts
+            time.sleep(0.15)   # polite to the public API
+        return [out[k] for k in sorted(out)][-need:]
+    from .alpaca import AlpacaClient
+    from .data.stocks import _alpaca_bars
+    return _alpaca_bars(symbol, 5, days, AlpacaClient())
+
+
+def cmd_backtest_history(a) -> int:
+    """Download recent 5-minute history and run every enabled setup through the real gateway
+    (Freqtrade-style backtest). Uses an in-memory journal: your real journal is never touched."""
+    asset = AssetClass.CRYPTO if a.market == "crypto" else AssetClass.STOCK
+    if a.setups:
+        os.environ["TRADEBOT_SETUPS"] = a.setups
+    if a.profile:
+        os.environ["TRADEBOT_RISK_PROFILE"] = a.profile
+    risk = RiskManager(risk_config_from_env())
+    eq = env_float("CRYPTO_PAPER_EQUITY" if asset is AssetClass.CRYPTO else "STOCK_PAPER_EQUITY",
+                   3000 if asset is AssetClass.CRYPTO else 10000)
+    j = Journal(":memory:")
+    gw = OrderGateway("backtest", asset, PaperBroker("bt", fee_rate=risk.fee_rate(asset)), j, eq, risk)
+    setups = enabled_setups()
+    print(f"backtest {a.market} {a.symbols} last {a.days}d, profile {risk.cfg.profile}, setups {setups}")
+    for sym in a.symbols:
+        bars = _history_bars(asset, sym.upper(), a.days)
+        print(f"  {sym}: {len(bars)} bars", flush=True)
+        warm = 80 if asset is AssetClass.STOCK else 300
+        fired: set = set()
+        for i in range(warm, len(bars)):
+            window = bars[max(0, i - 600): i + 1]
+            now = bar_close(bars[i])
+            gw.on_bar(sym.upper(), bars[i], now)
+            res = (scan_crypto(sym.upper(), window, setups=setups) if asset is AssetClass.CRYPTO
+                   else scan_stock(sym.upper(), window, setups=setups))
+            for _, sig, _ in res:
+                if sig and (sig.setup, sig.ts) not in fired:
+                    fired.add((sig.setup, sig.ts))
+                    gw.submit(sig, now)
+    _print_stats(j)
+    return 0
+
+
 def cmd_backtest(a) -> int:
     from .data import load_csv
     bars = load_csv(a.csv)
     asset = AssetClass(a.asset)
     j = Journal(":memory:")
-    risk = RiskManager(RiskConfig())
+    risk = RiskManager(risk_config_from_env())
     eq = env_float("CRYPTO_PAPER_EQUITY" if asset is AssetClass.CRYPTO else "STOCK_PAPER_EQUITY",
                    3000 if asset is AssetClass.CRYPTO else 10000)
     fee = risk.cfg.crypto_fee_rate if asset is AssetClass.CRYPTO else 0.0
@@ -422,6 +568,33 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--interval", type=int, default=60)
     r.add_argument("--once", action="store_true")
     r.set_defaults(fn=cmd_run)
+
+    by = sub.add_parser("buy", help="manual PAPER entry at the current price, your stop/target (forcebuy)")
+    by.add_argument("market", choices=["crypto", "stocks"])
+    by.add_argument("symbol")
+    by.add_argument("--stop", type=float, help="stop price (default: --stop-pct below the price)")
+    by.add_argument("--stop-pct", type=float, default=2.0, help="stop distance in %% (default 2)")
+    by.add_argument("--target", type=float, help="target price (default: --target-r times the risk)")
+    by.add_argument("--target-r", type=float, default=2.0)
+    by.add_argument("--price", type=float, help="assume this entry price instead of the live one")
+    by.add_argument("--hours", type=float, help="time stop: close after this many hours")
+    by.add_argument("--note", default="")
+    by.set_defaults(fn=cmd_buy)
+    se = sub.add_parser("sell", help="manual PAPER exit of an open trade at the current price (forceexit)")
+    se.add_argument("trade_id", type=int)
+    se.add_argument("--price", type=float)
+    se.add_argument("--reason", default="manual exit")
+    se.set_defaults(fn=cmd_sell)
+    po = sub.add_parser("positions", help="open day-trading paper positions with their trade ids")
+    po.set_defaults(fn=cmd_positions)
+
+    bh = sub.add_parser("backtest-history", help="download recent 5-min history and backtest every enabled setup")
+    bh.add_argument("market", choices=["crypto", "stocks"])
+    bh.add_argument("symbols", nargs="+")
+    bh.add_argument("--days", type=int, default=14)
+    bh.add_argument("--setups", help="letters to test, e.g. EFGHI (default: TRADEBOT_SETUPS / profile)")
+    bh.add_argument("--profile", choices=["strict", "explore"], help="risk profile (default: TRADEBOT_RISK_PROFILE)")
+    bh.set_defaults(fn=cmd_backtest_history)
 
     b = sub.add_parser("backtest", help="replay a 5-minute CSV through scanner + gateway")
     b.add_argument("csv")

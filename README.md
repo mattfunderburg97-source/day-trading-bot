@@ -180,3 +180,22 @@ tests/              136 tests, all offline
 2. Paper trade 20+ entries per setup (rulebook), weekly `journal stats` review.
 3. Webull fill reconciliation; news-calendar blackout; Slack or phone approvals instead of terminal y/N.
 4. Only after the rulebook's stage gates: live, approval-only.
+
+## Explore mode, strategy library and manual paper trades
+
+Paper only. Set in `.env`:
+
+```
+TRADEBOT_RISK_PROFILE=explore     # loose paper gates; strict = rulebook v0.1
+TRADEBOT_AUTOPILOTS=crypto top15 | stocks SPY QQQ AAPL NVDA TSLA active15
+CRYPTO_FEE_RATE=0.005             # your real per-side fee
+```
+
+- Setups E–I (`tradebot/setups/chart.py`): EMA cross, RSI reversion, Bollinger bounce, MACD cross,
+  Donchian breakout. Pick with `TRADEBOT_SETUPS=ABCEFGHI` (default: ABC strict, all explore).
+- `topN` / `activeN` build the symbol list from volume (Coinbase) or most-active stocks (Alpaca), hourly.
+- `tradebot buy crypto DOGE-USD --stop-pct 2 --target-r 2` / `tradebot buy stocks AAPL --stop 190 --target 200`,
+  `tradebot positions`, `tradebot sell <id>`: manual paper trades through the same risk gate; the running
+  autopilot manages their exits.
+- `tradebot backtest-history crypto BTC-USD ETH-USD --days 14 [--setups EFGHI] [--profile explore]`
+- Why these features: `docs/research/OPEN_SOURCE_BOTS.md`.

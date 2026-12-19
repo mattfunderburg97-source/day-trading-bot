@@ -7,7 +7,7 @@ break is a BLOCK.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 
 from .config import RiskConfig, TrendRiskConfig
@@ -142,10 +142,25 @@ class RiskManager:
         return []
 
     # --- the check -----------------------------------------------------------
+    def apply_stop_floor(self, sig: Signal) -> tuple[Signal, str | None]:
+        """Explore profile: widen a too-tight stop to the floor and rescale the target to 2R."""
+        floors = self.cfg.stop_floor_pct
+        if not floors or not (0 < (sig.stop or 0) < sig.entry):
+            return sig, None
+        floor = floors.get(sig.asset_class)
+        if not floor or (sig.entry - sig.stop) / sig.entry >= floor:
+            return sig, None
+        nd = 2 if sig.asset_class is AssetClass.STOCK else 8
+        stop = round(sig.entry * (1 - floor), nd)
+        target = round(max(sig.target2 or 0.0, sig.entry + 2 * (sig.entry - stop)), nd)
+        note = f"stop widened from {sig.stop:g} to {stop:g} ({floor:.2%} floor)"
+        return replace(sig, stop=stop, target2=target), note
+
     def evaluate(self, sig: Signal, s: AccountState, now: datetime | None = None) -> Decision:
         c = self.cfg
         now = now or datetime.now(timezone.utc)
         blocks: list[str] = []
+        sig, floor_note = self.apply_stop_floor(sig)
 
         if sig.side != "BUY":
             blocks.append("long-only in v0.1")
@@ -159,21 +174,22 @@ class RiskManager:
             tol = 1e-6 * sig.entry
             target = sig.target2 if sig.target2 is not None else sig.target1
             if target < sig.entry + c.min_reward_risk * (sig.entry - sig.stop) - tol:
-                blocks.append(f"final target below {c.min_reward_risk:.0f}R")
+                blocks.append(f"final target below {c.min_reward_risk:g}R")
             else:
                 # Fees count: reward and risk measured after round-trip fees.
                 fee = 2 * self.fee_rate(sig.asset_class) * sig.entry
                 net_rr = (target - sig.entry - fee) / (sig.entry - sig.stop + fee)
-                if net_rr < c.min_reward_risk - 1e-6:
+                need = c.min_reward_risk if c.min_net_reward_risk is None else c.min_net_reward_risk
+                if net_rr < need - 1e-6 or (need <= 0 and net_rr <= 0):
                     blocks.append(
-                        f"after fees reward:risk is {net_rr:.2f} (need {c.min_reward_risk:.0f}); "
+                        f"after fees reward:risk is {net_rr:.2f} (need {'>' if need <= 0 else ''}{need:g}); "
                         f"stop too tight for {self.fee_rate(sig.asset_class):.2%}/side fees"
                     )
 
         if sig.asset_class is AssetClass.STOCK:
             if not (c.stock_min_price <= sig.entry <= c.stock_max_price):
                 blocks.append(f"price {sig.entry} outside ${c.stock_min_price:.0f}-${c.stock_max_price:.0f} universe")
-        elif sig.symbol.upper() not in c.crypto_universe:
+        elif c.crypto_universe and sig.symbol.upper() not in c.crypto_universe:
             blocks.append(f"{sig.symbol} not in crypto universe {sorted(c.crypto_universe)}")
         if sig.symbol.upper() in {x.upper() for x in s.open_symbols}:
             blocks.append(f"already in {sig.symbol}")
@@ -186,7 +202,8 @@ class RiskManager:
         plan = self.size(sig, s.equity)
         if plan.quantity <= 0:
             return Decision(False, ["position size rounds to zero at this risk and cap"])
-        return Decision(True, [f"all {len(self.rule_names())} rules pass"] + plan.notes, plan)
+        head = f"all {len(self.rule_names())} rules pass" + (" (explore profile)" if c.profile == "explore" else "")
+        return Decision(True, [head] + ([floor_note] if floor_note else []) + plan.notes, plan)
 
     def day_limit_hit(self, s: AccountState) -> bool:
         """After a trade closes: should the kill switch go on for the rest of the day?"""

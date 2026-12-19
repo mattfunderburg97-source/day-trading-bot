@@ -49,6 +49,65 @@ class RiskConfig:
     crypto_universe: frozenset = frozenset(CRYPTO_UNIVERSE)
     # Optional crypto session window in ET ("HH:MM", "HH:MM"); None = any time.
     crypto_window_et: tuple | None = None
+    # Reward:risk required AFTER round-trip fees. None = same as min_reward_risk (strict rulebook).
+    min_net_reward_risk: float | None = None
+    # If set, a stop tighter than this fraction of entry is moved down to it (and the target
+    # rescaled to 2R), so fees don't swamp tiny stops. {AssetClass: pct}; None = off.
+    stop_floor_pct: dict | None = None
+    # Trailing stop (Freqtrade-style): once price is this many R above entry, trail the stop
+    # this many R below the highest price seen. None = off (strict rulebook).
+    trailing_start_r: float | None = None
+    trailing_distance_r: float = 1.0
+    profile: str = "strict"
+
+    @classmethod
+    def explore(cls, **overrides) -> "RiskConfig":
+        """Paper-only 'get data on the board' profile: same sizing math, much looser gates.
+
+        Still long-only, still a real stop below entry, still paper/sandbox only. What changes:
+        more positions and trades per day, wider loss limits, any crypto/stock price, longer stock
+        entry window, fee check only requires the target to clear fees, tight stops widened to a
+        floor, and a trailing stop.
+        """
+        base = dict(
+            profile="explore",
+            min_reward_risk=1.0,           # gross target at least 1R (strategy setups still aim for 2R)
+            max_position_pct={AssetClass.STOCK: 0.10, AssetClass.CRYPTO: 0.10},
+            max_open_positions=10,
+            max_trades_per_day=40,
+            max_losses_per_day=15,
+            daily_loss_limit=0.05,
+            weekly_loss_limit=0.15,
+            max_drawdown=0.30,
+            tilt_losses_in_row=999,
+            stock_min_price=1.0,
+            stock_max_price=1_000_000.0,
+            stock_entry_start_et="09:35",
+            stock_entry_end_et="15:45",
+            crypto_universe=frozenset(),   # empty = any pair
+            min_net_reward_risk=0.0,       # target only has to beat round-trip fees
+            stop_floor_pct={AssetClass.CRYPTO: 0.006, AssetClass.STOCK: 0.0015},
+            trailing_start_r=1.0,
+            trailing_distance_r=1.0,
+        )
+        base.update(overrides)
+        return cls(**base)
+
+
+def risk_config_from_env() -> RiskConfig:
+    """TRADEBOT_RISK_PROFILE=strict (rulebook v0.1, default) or explore (paper data collection).
+    CRYPTO_FEE_RATE / STOCK_FEE_RATE override the per-side fee assumption in either profile."""
+    overrides = {}
+    if os.environ.get("CRYPTO_FEE_RATE", "").strip():
+        overrides["crypto_fee_rate"] = float(os.environ["CRYPTO_FEE_RATE"])
+    if os.environ.get("STOCK_FEE_RATE", "").strip():
+        overrides["stock_fee_rate"] = float(os.environ["STOCK_FEE_RATE"])
+    if os.environ.get("MIN_REWARD_RISK", "").strip():
+        overrides["min_reward_risk"] = float(os.environ["MIN_REWARD_RISK"])
+    profile = os.environ.get("TRADEBOT_RISK_PROFILE", "strict").strip().lower()
+    if profile == "explore":
+        return RiskConfig.explore(**overrides)
+    return RiskConfig(**overrides)
 
 
 @dataclass(frozen=True)

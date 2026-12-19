@@ -4,7 +4,7 @@
 records real decisions on live market data. Real-money trading is not part of v0.1
 (`LIVE_TRADING_ENABLED = False`); see "After the finish line".
 
-Last updated: 2026-12-18.
+Last updated: 2026-12-19.
 
 ## Done
 
@@ -39,6 +39,18 @@ Last updated: 2026-12-18.
 - [x] Risk gate end to end: a webhook alert with the stop above the entry was BLOCKed and written to the journal
 - [x] First real crypto scan (`tradebot scan crypto`): runs on live Coinbase data (all skips on this run, which is normal)
 - [x] History replay stress test (2023-05 to 2026-12, real trend code): $10,000 → $16,421 vs buy-and-hold $15,903, 32 trades, no errors
+
+### Explore mode (2026-12-19): get paper trades on the board
+- [x] `TRADEBOT_RISK_PROFILE=explore`: looser PAPER gates (up to 10 positions at 10% each, 40 trades/day,
+      any crypto pair or stock price, fee check only needs the target to beat fees, tight stops widened,
+      trailing stop). `strict` puts the rulebook v0.1 limits back.
+- [x] Strategy library E–I (EMA cross, RSI reversion, Bollinger bounce, MACD cross, Donchian breakout)
+- [x] Broad universes: `crypto top15` (most 24h volume on Coinbase) and `stocks SPY QQQ AAPL NVDA TSLA active15`
+- [x] Manual paper trades: `tradebot buy`, `tradebot sell <id>`, `tradebot positions`; Discord alert on every entry/exit
+- [x] `tradebot backtest-history`: first 14-day results in `docs/research/OPEN_SOURCE_BOTS.md`
+- [x] First explore-mode paper trades opened within 2 minutes of the restart (5 crypto); stocks start Monday
+- [ ] **Your crypto fee rate**: fees decide whether crypto day trading can work (see the research note).
+      Set `CRYPTO_FEE_RATE` in `.env` to your real per-side fee.
 
 ## To do: needs you
 

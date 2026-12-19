@@ -57,3 +57,39 @@ def stock_bars(symbol: str, minutes: int = 5, days: int = 5, alpaca_client=None)
     if bars:
         return bars
     return _alpaca_bars(symbol, minutes, days, alpaca_client)
+
+
+def _yahoo_many(symbols: list[str], minutes: int, days: int) -> dict[str, list[Bar]]:
+    import yfinance as yf
+    df = yf.download(symbols, period=f"{days}d", interval=f"{minutes}m", prepost=False, group_by="ticker",
+                     threads=True, progress=False, auto_adjust=False)
+    out: dict[str, list[Bar]] = {}
+    if df is None or df.empty:
+        return out
+    for sym in symbols:
+        try:
+            sub = df[sym] if len(symbols) > 1 else df
+        except KeyError:
+            continue
+        sub = sub.dropna(how="any")
+        bars = [Bar(ts.to_pydatetime().astimezone(timezone.utc), float(r["Open"]), float(r["High"]),
+                    float(r["Low"]), float(r["Close"]), float(r["Volume"])) for ts, r in sub.iterrows()]
+        if bars:
+            out[sym] = bars[:-1]   # drop the forming bar
+    return out
+
+
+def stock_bars_many(symbols: list[str], minutes: int = 5, days: int = 5, alpaca_client=None) -> dict[str, list[Bar]]:
+    """One Yahoo request for the whole list (gentler on rate limits than one per symbol);
+    any symbol Yahoo misses falls back to Alpaca IEX bars."""
+    try:
+        out = _yahoo_many(list(symbols), minutes, days)
+    except Exception:
+        out = {}
+    for sym in symbols:
+        if not out.get(sym):
+            try:
+                out[sym] = _alpaca_bars(sym, minutes, days, alpaca_client)
+            except Exception:
+                out[sym] = []
+    return out
