@@ -88,7 +88,7 @@ class AccountState:
         )
 
 
-FIXED_TARGET_SETUPS = {"J: ceiling target"}
+FIXED_TARGET_SETUPS = {"J: ceiling target", "K: Breakout retest"}
 
 
 class RiskManager:

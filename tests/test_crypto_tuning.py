@@ -21,15 +21,15 @@ def test_crypto_setups_env_only_changes_crypto(monkeypatch):
     monkeypatch.delenv("TRADEBOT_SETUPS", raising=False)
     monkeypatch.setenv("TRADEBOT_CRYPTO_SETUPS", "BCFIJ")
     assert enabled_setups(AssetClass.CRYPTO) == "BCFIJ"
-    assert enabled_setups(AssetClass.STOCK) == "ABCEFGHIJ"     # stocks keep everything
-    assert enabled_setups() == "ABCEFGHIJ"
+    assert enabled_setups(AssetClass.STOCK) == "ABCEFGHIJK"     # stocks keep everything
+    assert enabled_setups() == "ABCEFGHIJK"
 
 
 def test_crypto_setups_unset_falls_back_to_the_shared_list(monkeypatch):
     monkeypatch.setenv("TRADEBOT_RISK_PROFILE", "explore")
     monkeypatch.delenv("TRADEBOT_SETUPS", raising=False)
     monkeypatch.delenv("TRADEBOT_CRYPTO_SETUPS", raising=False)
-    assert enabled_setups(AssetClass.CRYPTO) == "ABCEFGHIJ"   # turn E/H/G back on = unset it
+    assert enabled_setups(AssetClass.CRYPTO) == "ABCEFGHIJK"   # turn E/H/G back on = unset it
 
 
 def test_scan_crypto_runs_only_the_enabled_strategies(monkeypatch):

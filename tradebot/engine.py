@@ -11,7 +11,7 @@ from .setups.chart import CHART_STRATEGIES
 
 RULEBOOK_SETUPS = "ABC"
 CRYPTO_CHART_HOLD_HOURS = 12.0   # chart-strategy crypto trades close after 12 h if nothing else hit
-CRYPTO_HOURLY = "J"              # crypto strategies that run on 1-hour bars (moves big enough to beat fees)
+CRYPTO_HOURLY = "JK"             # crypto strategies that run on 1-hour bars (moves big enough to beat fees)
 CRYPTO_HOURLY_HOLD_HOURS = 48.0
 
 

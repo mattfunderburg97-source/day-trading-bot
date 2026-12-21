@@ -166,8 +166,95 @@ def ceiling_target(bars, symbol, asset, hold_hours=None):
                   reason=f"bounce off floor {floor:.6g}; avg ceiling {ceiling:.6g} is {rr:.1f}R away"), "signal"
 
 
+RETEST_BASE = 100        # bars before the breakout that the ceiling is measured over
+RETEST_WITHIN = 24       # the breakout must be at most this many bars old
+RETEST_VOL = 1.5         # breakout bar volume vs the 20 bars before it
+RETEST_MIN_R = 1.5       # measured-move target must be at least this many R away
+
+
+def breakout_retest(bars, symbol, asset, hold_hours=None):
+    """K: ceiling breakout, then a retest of the old ceiling as support (break-and-retest).
+
+    1. Ceiling: the highest high of the 100 bars before the breakout, touched by 2+ swing
+       highs (within a tolerance of max(0.3 ATR, 0.2%)).
+    2. Breakout: the first close above the ceiling, on volume >= 1.5x the prior 20 bars.
+    3. No entry on the breakout. Price must come back down to the old ceiling (a low inside
+       the tolerance zone) within 24 bars, without closing more than the tolerance below it.
+    4. Confirmation: within 3 bars of that retest, a green bar closes above the previous bar's
+       high and above the ceiling; pullback volume is lighter than the breakout volume.
+    5. Entry: that close. Stop: just under the retest low (0.25 ATR below it, and below the
+       ceiling minus the tolerance). Target: measured move (ceiling + the base's height),
+       which must be at least 1.5R away; the gateway keeps this target as a chart level.
+    """
+    setup = "K: Breakout retest"
+    if len(bars) < RETEST_BASE + RETEST_WITHIN + 5:
+        return None, f"need {RETEST_BASE + RETEST_WITHIN + 5} bars, have {len(bars)}"
+    a = atr(bars, 14)[-1]
+    if not a or a <= 0:
+        return None, "ATR not ready"
+    n = len(bars)
+    last, prev = bars[-1], bars[-2]
+    if not (last.green and last.close > prev.high):
+        return None, "no confirmation candle (green close above the previous high)"
+    # find the most recent valid breakout bar b in the window (excluding the last bar); a
+    # close above a fresh high that was never a tested ceiling is not a breakout, keep looking
+    why = "no ceiling breakout in the last 24 bars"
+    for b in range(n - 2, n - 2 - RETEST_WITHIN, -1):
+        base = bars[b - RETEST_BASE:b]
+        ceiling = max(x.high for x in base)
+        tol = max(0.3 * a, 0.002 * ceiling)
+        if not (bars[b].close > ceiling and bars[b - 1].close <= ceiling):
+            continue
+        highs, lows = pivots(base)
+        touches = [h for h in highs if h >= ceiling - tol]
+        if len(touches) < 2:
+            why = f"ceiling {ceiling:.6g} touched {len(touches)}x before the breakout (need 2+)"
+            continue
+        vol20 = bars[b - 20:b]
+        avg_v = sum(x.volume for x in vol20) / 20
+        if avg_v <= 0 or bars[b].volume < RETEST_VOL * avg_v:
+            why = "breakout volume under 1.5x average"
+            continue
+        after = bars[b + 1:n - 1]          # bars between the breakout and the confirmation bar
+        if not after:
+            return None, "breakout just happened: wait for the retest"
+        if any(x.close < ceiling - tol for x in after + [last]):
+            return None, "failed retest: closed back under the old ceiling"
+        retest = [i for i, x in enumerate(after) if x.low <= ceiling + tol]
+        if not retest:
+            return None, "no pullback to the old ceiling yet"
+        r_i = retest[-1]
+        if len(after) - 1 - r_i > 2:
+            return None, "retest too long ago"
+        # only the first confirmation after the retest fires
+        for x0, x1 in zip(after[r_i:], after[r_i + 1:]):
+            if x1.green and x1.close > x0.high:
+                return None, "already confirmed on an earlier bar"
+        pull = after[:]
+        if sum(x.volume for x in pull) / len(pull) >= bars[b].volume:
+            return None, "pullback volume not lighter than the breakout"
+        if last.close <= ceiling:
+            return None, "confirmation close not above the old ceiling"
+        nd = 2 if asset is AssetClass.STOCK else 8
+        retest_low = min(x.low for x in after[r_i:] + [last])
+        entry = round(last.close, nd)
+        stop = round(min(retest_low, ceiling - tol) - 0.25 * a, nd)
+        base_low = min(x.low for x in base[-30:])
+        target = round(ceiling + (ceiling - base_low), nd)
+        if stop <= 0 or stop >= entry:
+            return None, "bad stop"
+        rr = (target - entry) / (entry - stop)
+        if rr < RETEST_MIN_R:
+            return None, f"measured move only {rr:.1f}R away"
+        return Signal(symbol=symbol, asset_class=asset, setup=setup, entry=entry, stop=stop, target2=target,
+                      ts=last.ts, time_stop_hours=hold_hours,
+                      reason=(f"broke ceiling {ceiling:.6g} ({len(touches)} touches) on {bars[b].volume / avg_v:.1f}x volume, "
+                              f"retested and held; target {rr:.1f}R")), "signal"
+    return None, why
+
+
 Strategy = Callable[..., tuple]
 CHART_STRATEGIES: dict[str, Strategy] = {
     "E": ema_cross, "F": rsi_reversion, "G": bollinger_bounce, "H": macd_cross, "I": donchian_breakout,
-    "J": ceiling_target,
+    "J": ceiling_target, "K": breakout_retest,
 }
