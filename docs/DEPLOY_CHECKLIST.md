@@ -81,7 +81,9 @@ Last updated: 2026-12-19.
       Pause / resume / kill and `/webhook` all refuse a wrong or missing secret (HTTP 401).
 - [x] Firewall (2026-12-20): Ethernet network set to Private; inbound rule "tradebot dashboard 8787" (TCP 8787,
       Private only); the two broad `pythonw.exe` Public allow rules removed. Phone URL: http://192.168.4.24:8787
-- [ ] Reserve 192.168.4.24 for this PC in the router (the address comes from DHCP and can change).
+- [x] Reserve 192.168.4.24 for this PC in the router: done in the eero app (2026-12-20); the PC kept .24.
+      Open issue, parked by you: right after the reservation the phone couldn't load the dashboard, though the PC
+      itself answers on http://192.168.4.24:8787, firewall rule on, network Private (check the phone's Wi-Fi/VPN).
 - [x] **Copy trading (setup K).** ✅ 2026-12-20. `COPY_ADDRESSES=auto`: the daemon follows the Hyperliquid
       leaderboard's 10 steadiest accounts (refreshed daily) and copies their *new longs* in our coins into the
       `coinbase` paper account, through the same risk gate; closes when the leader closes. Each leader gets its own
@@ -125,8 +127,8 @@ The goal is data: real decisions on real prices, with no money at risk.
 1. **Trend sleeves (Setup D):** already running in the daemon. Crypto decides just after 00:05 UTC each day,
    SPY 10 minutes before the US close. Orders go to the Alpaca paper account.
 2. **Day-trading setups A–C:** running since 2026-12-18 as paper autopilots under the same scheduled task
-   (`TRADEBOT_AUTOPILOTS` in `.env`): crypto on the local Coinbase simulator, stocks SPY QQQ AAPL NVDA TSLA
-   on the local stock simulator. Watch `autopilot-crypto.log` / `autopilot-stocks.log`. First day: several
+   (`TRADEBOT_AUTOPILOTS` in `.env`): crypto (10 coins, setups B/C/F/I/J plus K copy trades) on the local
+   Coinbase simulator, stocks SPY QQQ AAPL NVDA TSLA + 50 most active on Alpaca paper (since 2026-12-20). Watch `autopilot-crypto.log` / `autopilot-stocks.log`. First day: several
    BTC/ETH VWAP-pullback signals, all blocked because the stop was too tight to clear 0.5%/side fees.
 3. **Review weekly:** `tradebot journal stats` (win rate, average win/loss in R, expectancy per setup),
    `tradebot journal events`, and the dashboard's Trades and Log tabs. Log your own manual trades with
