@@ -1,0 +1,73 @@
+"""Crypto autopilot tuning after the first 51 paper trades: E/H/G switched off by
+TRADEBOT_CRYPTO_SETUPS, and the rulebook fee rule (2R after fees) back on for crypto in explore."""
+from datetime import datetime, timezone
+
+from tradebot.config import RiskConfig
+from tradebot.engine import enabled_setups, scan_crypto
+from tradebot.models import AssetClass, Bar, Signal
+from tradebot.risk import AccountState, RiskManager
+
+UTC = timezone.utc
+NOW = datetime(2026, 12, 9, 12, tzinfo=UTC)
+
+
+def _state(asset):
+    return AccountState("acct", asset, 3000.0, 3000.0, 3000.0, 3000.0)
+
+
+# --- 1. crypto strategy switch -------------------------------------------------------
+def test_crypto_setups_env_only_changes_crypto(monkeypatch):
+    monkeypatch.setenv("TRADEBOT_RISK_PROFILE", "explore")
+    monkeypatch.delenv("TRADEBOT_SETUPS", raising=False)
+    monkeypatch.setenv("TRADEBOT_CRYPTO_SETUPS", "BCFIJ")
+    assert enabled_setups(AssetClass.CRYPTO) == "BCFIJ"
+    assert enabled_setups(AssetClass.STOCK) == "ABCEFGHIJ"     # stocks keep everything
+    assert enabled_setups() == "ABCEFGHIJ"
+
+
+def test_crypto_setups_unset_falls_back_to_the_shared_list(monkeypatch):
+    monkeypatch.setenv("TRADEBOT_RISK_PROFILE", "explore")
+    monkeypatch.delenv("TRADEBOT_SETUPS", raising=False)
+    monkeypatch.delenv("TRADEBOT_CRYPTO_SETUPS", raising=False)
+    assert enabled_setups(AssetClass.CRYPTO) == "ABCEFGHIJ"   # turn E/H/G back on = unset it
+
+
+def test_scan_crypto_runs_only_the_enabled_strategies(monkeypatch):
+    monkeypatch.setenv("TRADEBOT_RISK_PROFILE", "explore")
+    monkeypatch.setenv("TRADEBOT_CRYPTO_SETUPS", "BCFIJ")
+    t0 = datetime(2026, 12, 1, tzinfo=UTC)
+    from datetime import timedelta
+    bars = [Bar(t0 + timedelta(minutes=5 * i), 100 + (i % 7), 101 + (i % 7), 99 + (i % 7), 100 + (i % 5), 10.0)
+            for i in range(600)]
+    names = {name.split(":")[0] for name, _, _ in scan_crypto("SOL-USD", bars)}
+    assert names == {"B", "C", "F", "I", "J"}
+    assert not names & {"E", "G", "H"}
+
+
+# --- 2. fee rule ------------------------------------------------------------------------
+def test_explore_crypto_needs_2r_after_fees():
+    rm = RiskManager(RiskConfig.explore(crypto_fee_rate=0.0025))
+    # 2R gross on a 1% stop: after 0.25%/side fees it is about 1.25R, so it is blocked
+    d = rm.evaluate(Signal("SOL-USD", AssetClass.CRYPTO, "I: Donchian breakout", 100.0, 99.0, target2=102.0),
+                    _state(AssetClass.CRYPTO), NOW)
+    assert not d.approved
+    assert any("after fees reward:risk is 1.0" in r and "need 2" in r for r in d.reasons), d.reasons
+    # a target far enough away to be worth 2R after fees passes
+    d = rm.evaluate(Signal("SOL-USD", AssetClass.CRYPTO, "J: ceiling target", 100.0, 99.0, target2=103.6),
+                    _state(AssetClass.CRYPTO), NOW)
+    assert d.approved, d.reasons
+
+
+def test_explore_stocks_still_only_need_to_beat_fees():
+    cfg = RiskConfig.explore(stock_fee_rate=0.001)
+    assert cfg.min_net_reward_risk[AssetClass.STOCK] == 0.0
+    assert cfg.min_net_reward_risk[AssetClass.CRYPTO] == 2.0
+    rm = RiskManager(cfg)
+    s = Signal("AAPL", AssetClass.STOCK, "J: ceiling target", 100.0, 99.0, target2=101.2)
+    d = rm.evaluate(s, _state(AssetClass.STOCK), datetime(2026, 12, 9, 16, tzinfo=UTC))   # 11:00 ET
+    assert not any("after fees" in r for r in d.reasons), d.reasons
+
+
+def test_strict_profile_fee_rule_unchanged():
+    cfg = RiskConfig()
+    assert cfg.min_net_reward_risk is None          # strict: same as min_reward_risk (2R)

@@ -66,7 +66,7 @@ def test_stop_floor_keeps_the_ceiling_target():
 
 
 def test_ceiling_hit_sells_everything():
-    gw, j = _gw(RiskConfig.explore(crypto_fee_rate=0.0, stop_floor_pct=None))
+    gw, j = _gw(RiskConfig.explore(crypto_fee_rate=0.0, stop_floor_pct=None, min_net_reward_risk={AssetClass.CRYPTO: 0.0}))
     t0 = datetime(2026, 12, 9, 12, tzinfo=UTC)
     gw.submit(Signal("SOL-USD", AssetClass.CRYPTO, "J: ceiling target", 100.0, 98.0, target2=103.0), t0)
     out = gw.on_bar("SOL-USD", Bar(t0, 100, 103.2, 100, 103, 1), t0 + timedelta(hours=1))

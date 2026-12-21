@@ -90,7 +90,10 @@ def test_explore_widens_tight_crypto_stop_and_passes_where_strict_blocks():
     sig = Signal("DOGE-USD", AssetClass.CRYPTO, "B: VWAP pullback", 0.40, 0.399, target2=0.402)
     strict = RiskManager(RiskConfig()).evaluate(sig, state(), et(10, 0))
     assert not strict.approved   # DOGE not in the rulebook universe and fees swamp the stop
-    d = RiskManager(RiskConfig.explore()).evaluate(sig, state(), et(10, 0))
+    # with the crypto fee rule back at 2R after fees, a widened 2R-gross target is blocked ...
+    assert not RiskManager(RiskConfig.explore()).evaluate(sig, state(), et(10, 0)).approved
+    # ... so check the stop widening itself with the old "beat fees" crypto setting
+    d = RiskManager(RiskConfig.explore(min_net_reward_risk={AssetClass.CRYPTO: 0.0})).evaluate(sig, state(), et(10, 0))
     assert d.approved, d.reasons
     assert d.plan.signal.stop == pytest.approx(0.40 * (1 - 0.006))
     assert d.plan.signal.target2 == pytest.approx(0.40 + 2 * 0.40 * 0.006)
@@ -141,7 +144,7 @@ def test_trailing_stop_raises_and_never_lowers():
 
 
 def test_gateway_journals_the_widened_stop():
-    gw, j = _gw(RiskConfig.explore())
+    gw, j = _gw(RiskConfig.explore(min_net_reward_risk={AssetClass.CRYPTO: 0.0}))
     d = gw.submit(Signal("SOL-USD", AssetClass.CRYPTO, "B: VWAP pullback", 100.0, 99.9, target2=100.3),
                   datetime(2026, 12, 9, 12, tzinfo=UTC))
     assert d.approved, d.reasons
@@ -149,7 +152,8 @@ def test_gateway_journals_the_widened_stop():
 
 
 def test_final_target_below_2r_closes_the_whole_trade():
-    gw, j = _gw(RiskConfig.explore(crypto_fee_rate=0.0, stop_floor_pct=None, trailing_start_r=None))
+    gw, j = _gw(RiskConfig.explore(crypto_fee_rate=0.0, stop_floor_pct=None, trailing_start_r=None,
+                                    min_net_reward_risk={AssetClass.CRYPTO: 0.0}))
     t0 = datetime(2026, 12, 9, 12, tzinfo=UTC)
     gw.submit(Signal("BTC-USD", AssetClass.CRYPTO, "M: manual", 100.0, 99.0, target2=101.5), t0)
     out = gw.on_bar("BTC-USD", Bar(t0, 100, 101.6, 100, 101.2, 1), t0 + timedelta(minutes=5))

@@ -150,7 +150,7 @@ def cmd_run(a) -> int:
         return 2
     print(f"Running {a.market} on {gw.broker.name} ({gw.broker.mode}); "
           f"{'paper autopilot' if a.auto else 'every entry needs your y/N'}; risk profile {gw.risk.cfg.profile}; "
-          f"setups {enabled_setups()}. Ctrl-C to stop.")
+          f"setups {enabled_setups(asset)}. Ctrl-C to stop.")
     data = None
     if asset is AssetClass.CRYPTO:
         from .data import CoinbasePublicData
@@ -294,6 +294,7 @@ def cmd_backtest_history(a) -> int:
     asset = AssetClass.CRYPTO if a.market == "crypto" else AssetClass.STOCK
     if a.setups:
         os.environ["TRADEBOT_SETUPS"] = a.setups
+        os.environ["TRADEBOT_CRYPTO_SETUPS"] = a.setups   # an explicit --setups wins for crypto too
     if a.profile:
         os.environ["TRADEBOT_RISK_PROFILE"] = a.profile
     risk = RiskManager(risk_config_from_env())
@@ -301,7 +302,7 @@ def cmd_backtest_history(a) -> int:
                    3000 if asset is AssetClass.CRYPTO else 10000)
     j = Journal(":memory:")
     gw = OrderGateway("backtest", asset, PaperBroker("bt", fee_rate=risk.fee_rate(asset)), j, eq, risk)
-    setups = enabled_setups()
+    setups = enabled_setups(asset)
     print(f"backtest {a.market} {a.symbols} last {a.days}d, profile {risk.cfg.profile}, setups {setups}")
     for sym in a.symbols:
         bars = _history_bars(asset, sym.upper(), a.days)

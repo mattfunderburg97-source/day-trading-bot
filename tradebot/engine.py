@@ -15,11 +15,17 @@ CRYPTO_HOURLY = "J"              # crypto strategies that run on 1-hour bars (mo
 CRYPTO_HOURLY_HOLD_HOURS = 48.0
 
 
-def enabled_setups() -> str:
+def enabled_setups(asset: AssetClass | None = None) -> str:
     """Setup letters to run. TRADEBOT_SETUPS=ABCEFGHI (or "all"); default: the rulebook's A-C,
-    or everything under TRADEBOT_RISK_PROFILE=explore."""
+    or everything under TRADEBOT_RISK_PROFILE=explore.
+
+    Crypto only: TRADEBOT_CRYPTO_SETUPS (e.g. BCFIJ), when set, replaces that list for the
+    crypto scanner, so losing crypto strategies can be switched off without touching stocks."""
     import os
-    raw = os.environ.get("TRADEBOT_SETUPS", "").strip().upper()
+    raw = ""
+    if asset is AssetClass.CRYPTO:
+        raw = os.environ.get("TRADEBOT_CRYPTO_SETUPS", "").strip().upper()
+    raw = raw or os.environ.get("TRADEBOT_SETUPS", "").strip().upper()
     if not raw:
         raw = "ALL" if os.environ.get("TRADEBOT_RISK_PROFILE", "").strip().lower() == "explore" else RULEBOOK_SETUPS
     if raw == "ALL":
@@ -54,7 +60,7 @@ def scan_crypto(symbol: str, m5: Sequence[Bar], m15: Sequence[Bar] | None = None
                 h1: Sequence[Bar] | None = None, setups: str | None = None) -> list[tuple[str, Signal | None, str]]:
     """Crypto: B on 5-minute bars, C on 1h/15m, chart strategies on 15-minute bars and J
     (ceiling target) on 1-hour bars: bigger moves per trade, so fees eat less of each one."""
-    setups = enabled_setups() if setups is None else setups
+    setups = enabled_setups(AssetClass.CRYPTO) if setups is None else setups
     m15 = m15 if m15 is not None else resample(m5, 15)
     h1 = h1 if h1 is not None else resample(m5, 60)
     out = []

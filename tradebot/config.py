@@ -50,7 +50,8 @@ class RiskConfig:
     # Optional crypto session window in ET ("HH:MM", "HH:MM"); None = any time.
     crypto_window_et: tuple | None = None
     # Reward:risk required AFTER round-trip fees. None = same as min_reward_risk (strict rulebook).
-    min_net_reward_risk: float | None = None
+    # A {AssetClass: value} dict sets it per market (a missing market = None).
+    min_net_reward_risk: float | dict | None = None
     # If set, a stop tighter than this fraction of entry is moved down to it (and the target
     # rescaled to 2R), so fees don't swamp tiny stops. {AssetClass: pct}; None = off.
     stop_floor_pct: dict | None = None
@@ -66,7 +67,8 @@ class RiskConfig:
 
         Still long-only, still a real stop below entry, still paper/sandbox only. What changes:
         more positions and trades per day, wider loss limits, any crypto/stock price, longer stock
-        entry window, fee check only requires the target to clear fees, tight stops widened to a
+        entry window, fee check only requires a stock target to clear fees (crypto keeps the
+        rulebook's 2R after fees), tight stops widened to a
         floor, and a trailing stop.
         """
         base = dict(
@@ -85,7 +87,10 @@ class RiskConfig:
             stock_entry_start_et="09:35",
             stock_entry_end_et="15:45",
             crypto_universe=frozenset(),   # empty = any pair
-            min_net_reward_risk=0.0,       # target only has to beat round-trip fees
+            # crypto: the rulebook fee rule (target worth 2R after round-trip fees), because fees
+            # were most of the crypto loss in the first 51 paper trades; stocks: target only has
+            # to beat round-trip fees
+            min_net_reward_risk={AssetClass.CRYPTO: 2.0, AssetClass.STOCK: 0.0},
             stop_floor_pct={AssetClass.CRYPTO: 0.006, AssetClass.STOCK: 0.0015},
             trailing_start_r=1.0,
             trailing_distance_r=1.0,

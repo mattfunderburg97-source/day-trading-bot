@@ -184,7 +184,10 @@ class RiskManager:
                 # Fees count: reward and risk measured after round-trip fees.
                 fee = 2 * self.fee_rate(sig.asset_class) * sig.entry
                 net_rr = (target - sig.entry - fee) / (sig.entry - sig.stop + fee)
-                need = c.min_reward_risk if c.min_net_reward_risk is None else c.min_net_reward_risk
+                net = c.min_net_reward_risk
+                if isinstance(net, dict):
+                    net = net.get(sig.asset_class)
+                need = c.min_reward_risk if net is None else net
                 if net_rr < need - 1e-6 or (need <= 0 and net_rr <= 0):
                     blocks.append(
                         f"after fees reward:risk is {net_rr:.2f} (need {'>' if need <= 0 else ''}{need:g}); "
