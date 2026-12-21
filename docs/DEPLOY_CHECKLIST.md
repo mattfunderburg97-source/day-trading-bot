@@ -78,10 +78,9 @@ Last updated: 2026-12-19.
       Checked at 400 px wide: no sideways scrolling.
 - [x] Dashboard listens on the home network (`DASHBOARD_HOST=0.0.0.0`); http://192.168.4.24:8787 answers.
       Pause / resume / kill and `/webhook` all refuse a wrong or missing secret (HTTP 401).
-- [ ] **Firewall: needs you, admin PowerShell, at the PC.** The Ethernet network is still "Public", and two old
-      Windows "allow" rules let `pythonw.exe` accept any port on Public networks. As administrator: set the network
-      to Private, add a TCP 8787 rule for Private only, remove the broad pythonw rules. Then reserve 192.168.4.24
-      for this PC in the router (the address comes from DHCP and can change).
+- [x] Firewall (2026-12-20): Ethernet network set to Private; inbound rule "tradebot dashboard 8787" (TCP 8787,
+      Private only); the two broad `pythonw.exe` Public allow rules removed. Phone URL: http://192.168.4.24:8787
+- [ ] Reserve 192.168.4.24 for this PC in the router (the address comes from DHCP and can change).
 - [ ] Copy-trading add-on (setup K, Hyperliquid addresses), if you want it built
 
 ## To do: needs you
