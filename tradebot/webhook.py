@@ -139,7 +139,7 @@ class Gate:
 class WebhookServer:
     """POST /webhook queues Signals; GET /health returns status_fn() as JSON.
 
-    Optional dashboard: GET / serves the page, GET /api/state returns state_fn(), GET /api/live
+    Optional dashboard: GET / serves the page, GET /scout the market scout page, GET /api/state returns state_fn(), GET /api/live
     returns live_fn() (read-only intraday prices), and
     POST /api/kill (same secret) queues ("kill", reason) on `commands`. Handlers never touch
     the journal: the daemon's main loop builds the state and applies commands.
@@ -149,7 +149,8 @@ class WebhookServer:
                  status_fn: Callable[[], dict], log_fn: Callable[[str], None] = print,
                  max_per_minute: int = 30, state_fn: Callable[[], dict] | None = None,
                  page_fn: Callable[[], str] | None = None, commands: queue.Queue | None = None,
-                 live_fn: Callable[[], dict] | None = None):
+                 live_fn: Callable[[], dict] | None = None,
+                 scout_fn: Callable[[], str | None] | None = None):
         gate = Gate(max_per_minute)
 
         class Handler(BaseHTTPRequestHandler):
@@ -172,6 +173,15 @@ class WebhookServer:
                     return self._send(200, page_fn(), "text/html; charset=utf-8")
                 if self.path == "/api/state" and state_fn is not None:
                     return self._send(200, state_fn())
+                if self.path == "/scout" and scout_fn is not None:   # market scout page (read-only)
+                    try:
+                        page = scout_fn()
+                    except Exception:
+                        page = None
+                    if page is None:
+                        return self._send(404, "<p>No scout page yet: run <code>tradebot scout --watch 5</code> "
+                                               "or set TRADEBOT_SCOUT=5 in .env.</p>", "text/html; charset=utf-8")
+                    return self._send(200, page, "text/html; charset=utf-8")
                 if self.path == "/api/live" and live_fn is not None:   # read-only prices
                     try:
                         return self._send(200, live_fn())

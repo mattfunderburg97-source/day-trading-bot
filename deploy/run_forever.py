@@ -187,6 +187,11 @@ def build_children() -> list[Child]:
     # TradingView alerts can reach the bot (new address -> Discord + tunnel_url.txt).
     if os.environ.get("TRADEBOT_TUNNEL", "").strip().lower() == "quick":
         children.append(Child("tunnel", ["tunnel"], ROOT / "tunnel.log"))
+    # TRADEBOT_SCOUT=5: the watch-only market scout rescans every 5 minutes (page at /scout,
+    # TradingView watchlist file, alerts on newcomers). It never places orders.
+    scout = os.environ.get("TRADEBOT_SCOUT", "").strip()
+    if scout and scout != "0":
+        children.append(Child("scout", ["scout", "--watch", scout], ROOT / "scout.log"))
     for spec in autopilot_specs(os.environ.get("TRADEBOT_AUTOPILOTS", "")):
         children.append(Child(f"autopilot-{spec[0]}", ["run", *spec, "--auto"],
                               ROOT / f"autopilot-{spec[0]}.log"))

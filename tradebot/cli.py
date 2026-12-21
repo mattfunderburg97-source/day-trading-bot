@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 from .brokers import PaperBroker
 from .brokers.coinbase import CoinbaseBroker
@@ -542,8 +543,14 @@ def cmd_daemon(a) -> int:
         from .live import LiveCharts
         live = LiveCharts(crypto_coins,
                           lambda: [p["symbol"] for p in (d.dashboard_state() or {}).get("positions") or []])
+        from .scout import output_folder
+        scout_page = output_folder() / "scout.html"
+
+        def scout_fn() -> str | None:   # written by `tradebot scout --watch`, served read-only at /scout
+            return scout_page.read_text(encoding="utf-8") if scout_page.exists() else None
+
         server = WebhookServer(a.host, a.port, secret, alerts, d.snapshot, state_fn=d.dashboard_state,
-                               page_fn=lambda: page, commands=d.commands, live_fn=live.get)
+                               page_fn=lambda: page, commands=d.commands, live_fn=live.get, scout_fn=scout_fn)
         server.start()
         print(f"dashboard: http://{a.host}:{server.port}/   webhook: http://{a.host}:{server.port}/webhook")
     public = None
@@ -570,6 +577,30 @@ def cmd_daemon(a) -> int:
             public.stop()
         notifier.send("tradebot daemon stopped", key="stop", wait=True)
     return 0
+
+
+def cmd_scout(a) -> int:
+    """Watch-only market scout: movers, news, futures context, smart money. Never trades."""
+    from .scout import Scout, Watch, output_folder, to_text, write_outputs
+    scout = Scout.from_env(top=a.top)
+    folder = Path(a.out) if a.out else output_folder()
+    watch = None
+    if a.watch:
+        n = _notifier()
+        watch = Watch(n.send if (n.enabled and not a.no_alerts) else None, alert_top=a.alert_top,
+                      min_score=a.min_score)
+    while True:
+        r = scout.scan(a.what, news=not a.no_news)
+        print(to_text(r), flush=True)
+        paths = write_outputs(r, folder)
+        if watch:
+            new = watch.check(r)
+            if new:
+                print("new on the list: " + ", ".join(m.symbol for m in new), flush=True)
+        print(f"saved {paths['html']} and {paths['tradingview']} (TradingView: Watchlist > Import list)", flush=True)
+        if not a.watch:
+            return 0
+        time.sleep(a.watch * 60)
 
 
 def cmd_webull_check(a) -> int:
@@ -712,6 +743,16 @@ def build_parser() -> argparse.ArgumentParser:
                     help="trend accounts: local paper sim or your Alpaca paper account "
                          "(default: TRADEBOT_TREND_BROKER or paper)")
     dm.set_defaults(fn=cmd_daemon)
+    sc = sub.add_parser("scout", help="watch-only market scout: movers, news, futures, smart money (no orders)")
+    sc.add_argument("what", nargs="?", default="all", choices=["all", "stocks", "crypto", "futures"])
+    sc.add_argument("--top", type=int, default=15, help="rows per list (default 15)")
+    sc.add_argument("--watch", type=float, default=0, metavar="MIN", help="rescan every MIN minutes and alert on newcomers")
+    sc.add_argument("--alert-top", type=int, default=5, help="only the top N of each list can trigger an alert")
+    sc.add_argument("--min-score", type=float, default=20, help="minimum score for an alert (default 20)")
+    sc.add_argument("--no-alerts", action="store_true", help="with --watch: print and save only")
+    sc.add_argument("--no-news", action="store_true", help="skip the headline lookup")
+    sc.add_argument("--out", help="folder for scout.html / scout.json / scout_tradingview.txt (default: next to the journal)")
+    sc.set_defaults(fn=cmd_scout)
     w = sub.add_parser("webull-check", help="list Webull sandbox accounts (tests your keys)")
     w.set_defaults(fn=cmd_webull_check)
     al = sub.add_parser("alpaca-check", help="show your Alpaca PAPER account (tests your keys)")
