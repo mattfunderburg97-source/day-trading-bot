@@ -91,9 +91,10 @@ Last updated: 2026-12-19.
       integrity check ok, same 51 trades / 0 open before and after. The old file is kept in the project
       folder as `journal.db.old-onedrive` (git-ignored); delete it once you are happy. Back up
       `C:\tradebot-data\journal.db` by copying it once a week (stop the task first, or copy while idle).
-- [ ] **Start before logon (optional).** Today the bot starts when you log in, so after a reboot it waits for
-      you. To start at boot instead, change the task's trigger to "At startup" and "Run whether user is
-      logged on or not" in Task Scheduler (asks for admin and your password).
+- [x] **Start at boot.** ✅ 2026-12-20. The task now has an "At startup" trigger (1 min delay) plus the old logon
+      trigger, and runs "whether user is logged on or not" as S4U (no password stored; internet works, network
+      drives don't). It runs in the background session, so stopping it by hand needs an admin
+      `schtasks /End /TN "tradebot daemon"` (or Task Scheduler → End).
 - [ ] **Webull sandbox keys (optional).** Only for routing stock day trades (setups A–C) to the Webull
       sandbox; without them those trades use the local paper simulator.
 - [ ] **TradingView alerts (optional).** Needs a public HTTPS tunnel to port 8787 (for example Cloudflare Tunnel).
