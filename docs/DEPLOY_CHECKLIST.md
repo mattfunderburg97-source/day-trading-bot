@@ -95,8 +95,6 @@ Last updated: 2026-12-19.
       trigger, and runs "whether user is logged on or not" as S4U (no password stored; internet works, network
       drives don't). It runs in the background session (no window); restart it with
       `schtasks /End /TN "tradebot daemon"` then `schtasks /Run /TN "tradebot daemon"` (no admin needed).
-- [ ] **Webull sandbox keys (optional).** Only for routing stock day trades (setups A–C) to the Webull
-      sandbox; without them those trades use the local paper simulator.
 - [x] **Tunnel for TradingView alerts.** ✅ 2026-12-20. cloudflared 2026.12.2 installed (winget, Cloudflare-signed).
       `TRADEBOT_TUNNEL=quick` makes the supervisor run `tradebot tunnel`: a free Cloudflare quick tunnel
       (no account) to a webhook-only listener on 127.0.0.1:8788 (`WEBHOOK_PUBLIC_PORT`). Through it only
