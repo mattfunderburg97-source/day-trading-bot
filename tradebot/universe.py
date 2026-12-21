@@ -6,6 +6,9 @@ In an autopilot spec (TRADEBOT_AUTOPILOTS or `tradebot run`), besides plain symb
 Plain symbols are always kept; lists are refreshed every hour.
 
     TRADEBOT_AUTOPILOTS=crypto top15 | stocks SPY QQQ AAPL NVDA TSLA active15
+
+`tradebot run crypto` with no symbols scans TRADEBOT_CRYPTO_COINS (comma or space separated).
+CRYPTO_MIN_VOLUME_USD (default 5,000,000) skips thin pairs at scan time, so paper fills stay realistic.
 """
 from __future__ import annotations
 
@@ -25,6 +28,18 @@ def _get_json(url: str) -> dict:
     req = urllib.request.Request(url, headers={"User-Agent": "tradebot/0.1"})
     with urllib.request.urlopen(req, timeout=15) as r:
         return json.loads(r.read())
+
+
+def crypto_volumes(fetch=_get_json) -> dict[str, float]:
+    """Coinbase USD pairs -> approximate 24h volume in USD (one public call)."""
+    out = {}
+    for p in fetch(PRODUCTS_URL).get("products", []):
+        if p.get("quote_currency_id") == "USD":
+            try:
+                out[p["product_id"]] = float(p.get("approximate_quote_24h_volume") or 0)
+            except (TypeError, ValueError):
+                out[p["product_id"]] = 0.0
+    return out
 
 
 def top_crypto(n: int, fetch=_get_json) -> list[str]:
@@ -63,8 +78,16 @@ def active_stocks(n: int, client=None, min_price: float = 5.0) -> list[str]:
 class Universe:
     """Resolves an autopilot's words into symbols, refreshing dynamic parts hourly."""
 
-    def __init__(self, words: list[str], market: str, log=print, top=top_crypto, active=active_stocks):
+    def __init__(self, words: list[str], market: str, log=print, top=top_crypto, active=active_stocks,
+                 min_volume_usd: float = 0.0, volumes=crypto_volumes):
         self.market = market
+        # crypto liquidity floor: pairs with less 24h USD volume than this are not scanned
+        # (open positions in them are still managed by the run loop). 0 = off.
+        self.min_volume_usd = min_volume_usd if market == "crypto" else 0.0
+        self._volumes = volumes
+        self._vol: dict[str, float] = {}
+        self._vol_at: float | None = None
+        self._skipped: tuple = ()
         self.fixed = [w.upper() for w in words if not (_TOP.match(w) or _ACTIVE.match(w))]
         self.top_n = next((int(m.group(1)) for w in words if (m := _TOP.match(w))), 0)
         self.active_n = next((int(m.group(1)) for w in words if (m := _ACTIVE.match(w))), 0)
@@ -98,4 +121,26 @@ class Universe:
             if s not in seen:
                 seen.add(s)
                 out.append(s)
-        return out
+        return self._liquid(out, now) if self.min_volume_usd > 0 else out
+
+    def _liquid(self, syms: list[str], now: float) -> list[str]:
+        """Drop pairs under the 24h volume floor; volumes refresh hourly, skips are logged on change."""
+        if self._vol_at is None or now - self._vol_at >= REFRESH_SECONDS:
+            try:
+                fresh = self._volumes()
+                if fresh:
+                    self._vol = fresh
+                self._vol_at = now
+            except Exception as e:   # keep the last good volumes (none yet = scan everything)
+                self._log(f"volume check failed ({e}); keeping {len(self._vol)} known volumes")
+                self._vol_at = now - REFRESH_SECONDS + 300
+        if not self._vol:
+            return syms
+        keep = [s for s in syms if self._vol.get(s, 0.0) >= self.min_volume_usd]
+        skipped = tuple(s for s in syms if s not in keep)
+        if skipped != self._skipped:
+            self._skipped = skipped
+            for s in skipped:
+                self._log(f"liquidity floor: skipping {s}, 24h volume ${self._vol.get(s, 0.0) / 1e6:.1f}M "
+                          f"< ${self.min_volume_usd / 1e6:g}M")
+        return keep

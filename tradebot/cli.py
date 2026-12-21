@@ -20,6 +20,12 @@ from .risk import RiskManager, TrendRiskManager
 CRYPTO_DEFAULT = ["BTC-USD", "ETH-USD", "SOL-USD"]
 
 
+def crypto_coins() -> list[str]:
+    """The crypto autopilot's coins when no symbols are given: TRADEBOT_CRYPTO_COINS, else CRYPTO_DEFAULT."""
+    raw = os.environ.get("TRADEBOT_CRYPTO_COINS", "").replace(",", " ").split()
+    return [c.upper() for c in raw] or list(CRYPTO_DEFAULT)
+
+
 def _journal() -> Journal:
     return Journal(os.environ.get("TRADEBOT_JOURNAL", "journal.db"))
 
@@ -116,7 +122,7 @@ def cmd_scan(a) -> int:
         from .data import CoinbasePublicData
         data = CoinbasePublicData()
         gw = _gateway(AssetClass.CRYPTO, "paper", True, j)
-        for sym in a.symbols or CRYPTO_DEFAULT:
+        for sym in a.symbols or crypto_coins():
             m5, m15, h1 = data.bars(sym, 5, 300), data.bars(sym, 15, 20), data.bars(sym, 60, 100)
             _print_scan(sym, scan_crypto(sym, m5, m15, h1), gw)
     else:
@@ -144,7 +150,8 @@ def cmd_run(a) -> int:
     j = _journal()
     asset = AssetClass.CRYPTO if a.market == "crypto" else AssetClass.STOCK
     gw = _gateway(asset, a.broker, a.auto, j, alert=_trade_alert() if a.auto else None)
-    uni = Universe(a.symbols or (CRYPTO_DEFAULT if asset is AssetClass.CRYPTO else []), a.market)
+    uni = Universe(a.symbols or (crypto_coins() if asset is AssetClass.CRYPTO else []), a.market,
+                   min_volume_usd=env_float("CRYPTO_MIN_VOLUME_USD", 5_000_000))
     if not uni.fixed and not uni.dynamic:
         print("give stock symbols (or activeN, e.g. active15)")
         return 2
@@ -514,8 +521,11 @@ def cmd_daemon(a) -> int:
     if a.port:
         from .dashboard import page_html
         page = page_html()
+        from .live import LiveCharts
+        live = LiveCharts(crypto_coins,
+                          lambda: [p["symbol"] for p in (d.dashboard_state() or {}).get("positions") or []])
         server = WebhookServer(a.host, a.port, secret, alerts, d.snapshot, state_fn=d.dashboard_state,
-                               page_fn=lambda: page, commands=d.commands)
+                               page_fn=lambda: page, commands=d.commands, live_fn=live.get)
         server.start()
         print(f"dashboard: http://{a.host}:{server.port}/   webhook: http://{a.host}:{server.port}/webhook")
     stopping = []

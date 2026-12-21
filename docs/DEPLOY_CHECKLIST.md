@@ -54,6 +54,7 @@ Last updated: 2026-12-19.
 
 ### Data-gathering sprint (2026-12-19 to 2027-01-02)
 - [x] Universes widened to `crypto top50` and `stocks SPY QQQ AAPL NVDA TSLA active50`
+      (crypto replaced on 2026-12-20 by a fixed 10-coin list, see below)
 - [x] Paper profit goal on the dashboard: `GOAL_PROFIT=10000` over 14 days from 2026-12-19 (progress, pace, per-day needed)
 - [x] Dashboard works on a phone: goal tracker, open-position cards (stop / entry / now / target), live open P&L
 - [x] Strategy J, ceiling target: buy the bounce off the average floor, sell everything at the average ceiling
@@ -68,7 +69,19 @@ Last updated: 2026-12-19.
       pass this rule; in practice only J trades crypto until those targets change.
 - [x] Kill-switch check: both kills (2026-12-19 12:45 UTC, 2026-12-20 10:25 UTC) were the explore profile's
       automatic 15-losing-trades-a-day limit, not the 5% dollar limit (day P&L was −$55 and −$26) or a manual kill.
-- [ ] Phone access: `DASHBOARD_HOST=0.0.0.0` + a Windows Firewall rule for port 8787 (private networks), your call
+- [x] Crypto coin list (2026-12-20): `TRADEBOT_CRYPTO_COINS` = BTC, ETH, SOL, XRP, ZEC, HYPE, NEAR, VVV, TAO, DOGE
+      (-USD), replacing `top50`; the autopilot spec is now just `crypto`. Liquidity floor
+      `CRYPTO_MIN_VOLUME_USD=5000000`: a coin under $5M of 24h Coinbase volume is skipped at scan time (logged once
+      per change, volumes refresh hourly). Open positions in dropped coins are still managed until they exit.
+- [x] Live phone charts: Overview → "Live prices", last 24 h of 5-minute prices for the crypto coins and every open
+      position (entry / stop / target lines), refreshed every 15 s via `GET /api/live` (read-only, cached).
+      Checked at 400 px wide: no sideways scrolling.
+- [x] Dashboard listens on the home network (`DASHBOARD_HOST=0.0.0.0`); http://192.168.4.24:8787 answers.
+      Pause / resume / kill and `/webhook` all refuse a wrong or missing secret (HTTP 401).
+- [ ] **Firewall: needs you, admin PowerShell, at the PC.** The Ethernet network is still "Public", and two old
+      Windows "allow" rules let `pythonw.exe` accept any port on Public networks. As administrator: set the network
+      to Private, add a TCP 8787 rule for Private only, remove the broad pythonw rules. Then reserve 192.168.4.24
+      for this PC in the router (the address comes from DHCP and can change).
 - [ ] Copy-trading add-on (setup K, Hyperliquid addresses), if you want it built
 
 ## To do: needs you

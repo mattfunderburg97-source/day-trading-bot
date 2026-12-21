@@ -71,3 +71,39 @@ def test_explore_stocks_still_only_need_to_beat_fees():
 def test_strict_profile_fee_rule_unchanged():
     cfg = RiskConfig()
     assert cfg.min_net_reward_risk is None          # strict: same as min_reward_risk (2R)
+
+
+# --- 4. coin list + liquidity floor ----------------------------------------------------
+def test_crypto_coins_come_from_env(monkeypatch):
+    from tradebot.cli import CRYPTO_DEFAULT, crypto_coins
+    monkeypatch.setenv("TRADEBOT_CRYPTO_COINS", "btc-usd, ETH-USD  SOL-USD")
+    assert crypto_coins() == ["BTC-USD", "ETH-USD", "SOL-USD"]
+    monkeypatch.delenv("TRADEBOT_CRYPTO_COINS")
+    assert crypto_coins() == CRYPTO_DEFAULT
+
+
+def test_liquidity_floor_skips_thin_pairs_and_logs_once():
+    from tradebot.universe import Universe
+    logs, calls = [], []
+
+    def volumes():
+        calls.append(1)
+        return {"BTC-USD": 300e6, "PNUT-USD": 0.1e6, "TAO-USD": 4.8e6}
+    u = Universe(["BTC-USD", "PNUT-USD", "TAO-USD", "NEW-USD"], "crypto", log=logs.append,
+                 min_volume_usd=5e6, volumes=volumes)
+    assert u.symbols(now=1000.0) == ["BTC-USD"]
+    assert u.symbols(now=1060.0) == ["BTC-USD"]
+    assert len(calls) == 1                                   # volumes cached for an hour
+    assert len([m for m in logs if "liquidity floor" in m]) == 3   # logged once, not every loop
+    assert any("PNUT-USD, 24h volume $0.1M < $5M" in m for m in logs)
+
+
+def test_liquidity_floor_fails_open_and_is_off_for_stocks():
+    from tradebot.universe import Universe
+
+    def broken():
+        raise OSError("offline")
+    u = Universe(["BTC-USD"], "crypto", log=lambda m: None, min_volume_usd=5e6, volumes=broken)
+    assert u.symbols(now=1000.0) == ["BTC-USD"]             # no volume data yet: keep scanning
+    s = Universe(["SPY"], "stocks", min_volume_usd=5e6, volumes=broken)
+    assert s.min_volume_usd == 0 and s.symbols(now=1000.0) == ["SPY"]

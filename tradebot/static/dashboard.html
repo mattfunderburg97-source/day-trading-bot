@@ -136,6 +136,15 @@ details code{font-size:13px}
 .track{height:8px;border-radius:4px;background:var(--grid);position:relative}
 .track span{position:absolute;top:-3px;width:14px;height:14px;border-radius:50%;background:var(--s1);border:2px solid var(--bg);transform:translateX(-50%)}
 .track .stopz{position:absolute;inset:0 auto 0 0;width:0;background:color-mix(in srgb,var(--alarm) 35%,transparent);border-radius:4px}
+.lives{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
+.lcard{border:1px solid var(--line);border-radius:10px;padding:10px 12px 6px;min-width:0}
+.lcard.held{border-color:var(--s1);border-width:2px}
+.lcard .t{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
+.lcard .t b{font:600 16px "Inter Tight",Inter,sans-serif}
+.lcard .t span{font-variant-numeric:tabular-nums;font-weight:600}
+.lcard svg{display:block;width:100%;height:150px;margin-top:4px}
+.lcard .k{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:12px;color:var(--mute)}
+.lcard .k i{display:inline-block;width:14px;border-top:2px dashed;vertical-align:middle;margin-right:4px}
 .sec{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin:26px 0 12px}
 .sec h2{margin:0}
 /* phones */
@@ -187,6 +196,8 @@ details code{font-size:13px}
     <div class="goal" id="goal" hidden></div>
     <div class="sec"><h2 id="posTitle">Open positions</h2><span class="sub" id="posNote"></span></div>
     <div class="plist" id="positions"></div>
+    <div class="sec"><h2>Live prices</h2><span class="sub" id="liveNote">last 24 h, 5-minute bars</span></div>
+    <div class="lives" id="live"><p class="empty">Loading live prices…</p></div>
   </div></div>
   <div class="band top"><div class="wrap grid">
     <div class="read">
@@ -401,7 +412,7 @@ function render(s) {
   $('hold').textContent = `${s.sleeves.filter(x => x.qty > 0).length} of ${s.sleeves.length}`;
 
   renderGoal(s.goal);
-  renderPositions(s.positions || []);
+  renderPositions(s.positions || []); if (typeof drawLive === "function") drawLive();
 
   // needs attention
   const attn = [];
@@ -784,8 +795,64 @@ async function poll() {
   try { const r = await fetch('/api/state', {cache: 'no-store'}); if (r.ok) render(await r.json()); else $('mode').textContent = `Bot answered HTTP ${r.status}.`; }
   catch (e) { $('mode').textContent = 'Cannot reach the bot. Is "tradebot daemon" running?'; $('pill').textContent = 'Offline'; $('pill').className = 'pill off'; }
 }
+// ---------- live intraday charts (GET /api/live, read-only) ----------
+let LIVE = null;
+async function pollLive() {
+  if (embedded || document.hidden) return;   // a phone in a pocket costs nothing
+  try {
+    const r = await fetch('/api/live', {cache: 'no-store'});
+    if (!r.ok) { $('liveNote').textContent = `live prices: HTTP ${r.status}`; return; }
+    LIVE = await r.json(); drawLive();
+  } catch (e) { $('liveNote').textContent = 'live prices: cannot reach the bot'; }
+}
+function drawLive() {
+  if (!LIVE) return;
+  const box = $('live'), ser = LIVE.series || [];
+  const held = {}; for (const p of (S && S.positions) || []) (held[p.symbol] ||= []).push(p);
+  if (!ser.length) { box.innerHTML = '<p class="empty">No coins to chart.</p>'; return; }
+  const key = ser.map(x => x.symbol).join();
+  if (box.dataset.key !== key) {   // build the cards once; later polls only redraw the charts
+    box.dataset.key = key;
+    box.innerHTML = ser.map((x, i) => `<article class="lcard" id="lc${i}"><div class="t"><b>${esc(x.symbol)}</b><span></span></div>
+      <svg role="img" aria-label="${esc(x.symbol)} price, last 24 hours"></svg><div class="k"></div></article>`).join('');
+  }
+  ser.forEach((x, i) => {
+    const card = $('lc' + i), svg = card.querySelector('svg'), ps = held[x.symbol] || [];
+    card.classList.toggle('held', ps.length > 0);
+    const chg = x.change_pct;
+    card.querySelector('.t span').innerHTML = `${px(x.last)} <small class="${chg > 0 ? 'pos' : chg < 0 ? 'neg' : ''}">${chg == null ? '' : (chg > 0 ? '+' : '') + chg.toFixed(2) + '%'}</small>`;
+    const pts = x.points || [], W = svg.clientWidth || 320, H = 150, L = 56, R = 6, T = 8, B = 18;
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    if (pts.length < 2) { svg.innerHTML = `<text x="${W/2}" y="${H/2}" text-anchor="middle" fill="var(--mute)" font-size="13">${esc(x.error || 'No prices yet')}</text>`; card.querySelector('.k').innerHTML = ''; return; }
+    const lines = [];
+    for (const p of ps) {
+      lines.push(['entry', p.entry, 'var(--mute)'], ['stop', p.stop, 'var(--alarm)']);
+      if (p.target) lines.push(['target', p.target, 'var(--ok)']);
+    }
+    const vals = pts.map(q => q[1]).concat(lines.map(l => l[1]).filter(v => v != null));
+    let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo) * 0.06 || hi * 0.001 || 1; lo -= pad; hi += pad;
+    const t0 = pts[0][0], t1 = pts[pts.length - 1][0];
+    const xs = t => L + (W - L - R) * (t - t0) / ((t1 - t0) || 1), y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+    let g = yAxis(lo, hi, y, L, W - R, px);
+    for (const [, v, c] of lines) if (v != null) g += `<line x1="${L}" x2="${W-R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="${c}" stroke-width="1.5" stroke-dasharray="5 3"/>`;
+    const up = pts[pts.length - 1][1] >= pts[0][1];
+    g += `<path d="${pts.map((q, j) => (j ? 'L' : 'M') + xs(q[0]).toFixed(1) + ',' + y(q[1]).toFixed(1)).join('')}" fill="none" stroke="var(--s1)" stroke-width="2"/>`;
+    g += `<circle cx="${xs(t1).toFixed(1)}" cy="${y(pts[pts.length-1][1]).toFixed(1)}" r="4" fill="${up ? 'var(--ok)' : 'var(--alarm)'}"/>`;
+    g += `<text x="${L}" y="${H-4}" font-size="11" fill="var(--mute)">24 h ago</text><text x="${W-R}" y="${H-4}" font-size="11" fill="var(--mute)" text-anchor="end">now</text>`;
+    svg.innerHTML = g;
+    card.querySelector('.k').innerHTML = ps.length
+      ? ps.map(p => `<span><i style="color:var(--mute)"></i>entry ${px(p.entry)}</span><span><i style="color:var(--alarm)"></i>stop ${px(p.stop)}</span>${p.target ? `<span><i style="color:var(--ok)"></i>target ${px(p.target)}</span>` : ''}`).join('')
+      : '';
+  });
+  const g = LIVE.generated ? new Date(LIVE.generated) : null;
+  $('liveNote').textContent = `last 24 h, 5-minute bars · updated ${g ? g.toLocaleTimeString() : '–'} · every 15 s`;
+}
+new ResizeObserver(() => drawLive()).observe($('live'));
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { poll(); pollLive(); } });
+
 tab(location.hash.slice(1));
-if (embedded) render(embedded); else { poll(); setInterval(poll, 15000); }
+if (embedded) { render(embedded); $('live').innerHTML = '<p class="empty">Live charts show in the running dashboard.</p>'; }
+else { poll(); pollLive(); setInterval(poll, 15000); setInterval(pollLive, 15000); }
 if (store.get('voice', false) && Rec) setVoice(true);
 }
 </script>
