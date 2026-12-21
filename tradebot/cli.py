@@ -521,8 +521,17 @@ def cmd_daemon(a) -> int:
               f"(trend orders {'at Alpaca' if alpaca_accounts else 'in the local simulator'})")
     else:
         print("Alpaca keys not set: stock prices from yfinance (delayed ~15 min), no broker check")
+    from .copytrade import CopyTrader
+    from .data.coinbase_public import CoinbasePublicData
+    cb = CoinbasePublicData()
+    copier = CopyTrader.from_env(day[AssetClass.CRYPTO], crypto_coins(),
+                                 quote=lambda s: cb.bars(s, 1, 3)[-1].close,
+                                 bars=lambda s, m, n: cb.bars(s, m, n))
+    if copier:
+        print(f"copy trading (setup K): {'auto, top ' + str(copier.top_n) + ' leaderboard traders' if copier.auto else str(len(copier.fixed)) + ' addresses'}, "
+              f"checked every {copier.poll_seconds:g}s, paper account {day[AssetClass.CRYPTO].account}")
     d = Daemon(day, runners, best_market_data(), notifier, alerts=alerts, heartbeat_path=a.heartbeat,
-               broker_sync=sync)
+               broker_sync=sync, copier=copier)
     server = None
     secret = os.environ.get("WEBHOOK_SECRET", "")
     if len(secret) < 16:

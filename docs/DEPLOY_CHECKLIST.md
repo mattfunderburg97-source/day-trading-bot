@@ -82,7 +82,10 @@ Last updated: 2026-12-19.
 - [x] Firewall (2026-12-20): Ethernet network set to Private; inbound rule "tradebot dashboard 8787" (TCP 8787,
       Private only); the two broad `pythonw.exe` Public allow rules removed. Phone URL: http://192.168.4.24:8787
 - [ ] Reserve 192.168.4.24 for this PC in the router (the address comes from DHCP and can change).
-- [ ] Copy-trading add-on (setup K, Hyperliquid addresses), if you want it built
+- [x] **Copy trading (setup K).** ✅ 2026-12-20. `COPY_ADDRESSES=auto`: the daemon follows the Hyperliquid
+      leaderboard's 10 steadiest accounts (refreshed daily) and copies their *new longs* in our coins into the
+      `coinbase` paper account, through the same risk gate; closes when the leader closes. Each leader gets its own
+      `K: copy 0x....` row in `journal stats`. Details: docs/research/COPY_TRADING.md.
 
 ## To do: needs you
 

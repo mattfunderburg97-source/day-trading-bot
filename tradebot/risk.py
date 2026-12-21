@@ -91,7 +91,7 @@ class AccountState:
 FIXED_TARGET_SETUPS = {"J: ceiling target"}
 # The bot's own strategies, whose targets may be widened for fees. Manual trades ("M: ..."),
 # TradingView alerts and chart-level targets (J) keep the target they were given.
-WIDENABLE_SETUPS = set("ABCEFGHI")
+WIDENABLE_SETUPS = set("ABCEFGHIK")
 
 
 class RiskManager:

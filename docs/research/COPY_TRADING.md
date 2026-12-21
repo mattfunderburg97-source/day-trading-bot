@@ -35,7 +35,7 @@ So "plug Fomo into the bot" isn't possible directly. Its *idea* is, through publ
 - Copying adds lag: you enter after the leader, at a worse price. Their size, leverage and
   shorts don't translate to a long-only, fixed-risk bot.
 
-## How it would fit tradebot (proposed design, not built)
+## How it fits tradebot (built 2026-12-20: `tradebot/copytrade.py`, setup K)
 
 1. **Source:** a `copy` signal module that polls the Hyperliquid info API for a list of
    followed addresses (`COPY_ADDRESSES` in `.env`). You choose them, for example from the
@@ -50,7 +50,14 @@ So "plug Fomo into the bot" isn't possible directly. Its *idea* is, through publ
    `journal stats`, so after 20+ trades you can tell who is worth copying.
 5. **Paper only**, like everything else in v0.1.
 
-About one session of work, plus tests with recorded API responses.
+As built: `COPY_ADDRESSES=auto` follows the leaderboard's top 10 accounts by all-time profit
+that are also up this month and this week, hold at least $250k, and turn over 0.5x-30x their
+account a month (no market makers); the list refreshes daily. Positions held at startup are
+never copied, only longs opened afterwards, and only if they are at least 1% of the leader's
+account. Stop: 1.5x the 1-hour ATR, kept between 1% and 4%; target 2R, widened to 2R after
+fees in explore; 72-hour time stop; the copy closes when the leader closes or flips short.
+Copies land in the `coinbase` paper account, so the crypto autopilot manages their stops and
+targets and the daily loss limits apply. Tests: `tests/test_copytrade.py`.
 
 ## Sources
 

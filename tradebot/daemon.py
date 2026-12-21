@@ -131,6 +131,7 @@ class Daemon:
         guard: PriceGuard | None = None,
         log: Callable[[str], None] = print,
         broker_sync=None,
+        copier=None,
     ):
         self.day_gateways = day_gateways
         self.runners = runners
@@ -150,6 +151,7 @@ class Daemon:
                                  "trades": [], "events": [], "equity": [], "benchmark": [], "trend_start": 0}
         self.commands: queue.Queue = queue.Queue()   # (action, reason) from the dashboard
         self.broker_sync = broker_sync                # AlpacaSync or None
+        self.copier = copier                          # CopyTrader (setup K) or None
         self.journal = next(iter(day_gateways.values())).journal if day_gateways else (
             runners[0].gw.journal if runners else None)
 
@@ -313,6 +315,11 @@ class Daemon:
             out += self.drain_alerts(now)
         except Exception as e:  # never let one bad alert stop the loop
             self._problem("alerts", f"alert handling failed: {e!r}")
+        if self.copier is not None:
+            try:
+                out += self.copier.step(now, paused=self.paused())
+            except Exception as e:  # Hyperliquid or price trouble never stops the loop
+                self._problem("copy", f"copy trading failed: {e!r}")
         if self.broker_sync is not None and self.broker_sync.due():
             try:
                 for msg in self.broker_sync.run(now):
