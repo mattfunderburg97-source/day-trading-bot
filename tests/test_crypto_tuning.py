@@ -2,6 +2,8 @@
 TRADEBOT_CRYPTO_SETUPS, and the rulebook fee rule (2R after fees) back on for crypto in explore."""
 from datetime import datetime, timezone
 
+import pytest
+
 from tradebot.config import RiskConfig
 from tradebot.engine import enabled_setups, scan_crypto
 from tradebot.models import AssetClass, Bar, Signal
@@ -46,16 +48,48 @@ def test_scan_crypto_runs_only_the_enabled_strategies(monkeypatch):
 
 # --- 2. fee rule ------------------------------------------------------------------------
 def test_explore_crypto_needs_2r_after_fees():
-    rm = RiskManager(RiskConfig.explore(crypto_fee_rate=0.0025))
-    # 2R gross on a 1% stop: after 0.25%/side fees it is about 1.25R, so it is blocked
-    d = rm.evaluate(Signal("SOL-USD", AssetClass.CRYPTO, "I: Donchian breakout", 100.0, 99.0, target2=102.0),
-                    _state(AssetClass.CRYPTO), NOW)
+    # 2R gross on a 1% stop: after 0.25%/side fees it is about 1.0R net, so without widening it is blocked
+    sig = Signal("SOL-USD", AssetClass.CRYPTO, "I: Donchian breakout", 100.0, 99.0, target2=102.0)
+    rm = RiskManager(RiskConfig.explore(crypto_fee_rate=0.0025, widen_targets_for_fees=False))
+    d = rm.evaluate(sig, _state(AssetClass.CRYPTO), NOW)
     assert not d.approved
     assert any("after fees reward:risk is 1.0" in r and "need 2" in r for r in d.reasons), d.reasons
-    # a target far enough away to be worth 2R after fees passes
+    # a chart-level target (J) is never moved: too close is still blocked, far enough passes
+    rm = RiskManager(RiskConfig.explore(crypto_fee_rate=0.0025))
+    j = Signal("SOL-USD", AssetClass.CRYPTO, "J: ceiling target", 100.0, 99.0, target2=102.0)
+    assert not rm.evaluate(j, _state(AssetClass.CRYPTO), NOW).approved
     d = rm.evaluate(Signal("SOL-USD", AssetClass.CRYPTO, "J: ceiling target", 100.0, 99.0, target2=103.6),
                     _state(AssetClass.CRYPTO), NOW)
     assert d.approved, d.reasons
+    assert d.plan.signal.target2 == 103.6
+
+
+def test_explore_widens_crypto_strategy_targets_to_2r_after_fees():
+    rm = RiskManager(RiskConfig.explore(crypto_fee_rate=0.0025))
+    for setup in ("B: VWAP pullback", "F: RSI reversion", "I: Donchian breakout"):
+        d = rm.evaluate(Signal("SOL-USD", AssetClass.CRYPTO, setup, 100.0, 99.0, target2=102.0),
+                        _state(AssetClass.CRYPTO), NOW)
+        assert d.approved, d.reasons
+        # fee 0.5 per unit round trip: 100 + 0.5 + 2 * (1 + 0.5) = 103.5
+        assert d.plan.signal.target2 == pytest.approx(103.5)
+        assert any("target widened from 102 to 103.5 (2R after fees)" in r for r in d.reasons), d.reasons
+        t, e, st = d.plan.signal.target2, 100.0, 99.0
+        assert (t - e - 0.5) / (e - st + 0.5) >= 2 - 1e-9
+    # a target already past 2R after fees is left alone
+    d = rm.evaluate(Signal("SOL-USD", AssetClass.CRYPTO, "F: RSI reversion", 100.0, 99.0, target2=105.0),
+                    _state(AssetClass.CRYPTO), NOW)
+    assert d.plan.signal.target2 == 105.0 and not any("widened" in r for r in d.reasons)
+
+
+def test_manual_and_stock_targets_are_never_widened():
+    rm = RiskManager(RiskConfig.explore(crypto_fee_rate=0.0025, stock_fee_rate=0.001))
+    m = rm.evaluate(Signal("SOL-USD", AssetClass.CRYPTO, "M: manual", 100.0, 99.0, target2=102.0),
+                    _state(AssetClass.CRYPTO), NOW)
+    assert not m.approved and not any("widened" in r for r in m.reasons)
+    s = rm.evaluate(Signal("AAPL", AssetClass.STOCK, "F: RSI reversion", 100.0, 99.0, target2=102.0),
+                    _state(AssetClass.STOCK), datetime(2026, 12, 9, 16, tzinfo=UTC))
+    assert s.approved, s.reasons
+    assert s.plan.signal.target2 == 102.0
 
 
 def test_explore_stocks_still_only_need_to_beat_fees():

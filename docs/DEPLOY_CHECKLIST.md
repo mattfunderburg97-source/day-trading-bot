@@ -65,8 +65,9 @@ Last updated: 2026-12-19.
 - [x] Crypto tuning after the first 51 paper trades (2026-12-20; 9 wins, −$98.87, $87 of it fees):
       E (EMA cross), H (MACD cross) and G (Bollinger bounce) are off for crypto via `TRADEBOT_CRYPTO_SETUPS=BCFIJ`
       (unset it to turn them back on); crypto in explore needs a target worth 2R after round-trip fees again
-      (stocks still only need to beat fees). Side effect: B/F/I aim for exactly 2R before fees, so they can't
-      pass this rule; in practice only J trades crypto until those targets change.
+      (stocks still only need to beat fees). B/F/I aimed for exactly 2R before fees, so they couldn't pass:
+      since 2026-12-20 their crypto targets are widened to exactly 2R after fees (`widen_targets_for_fees`,
+      explore only). J's chart-level ceiling, manual trades and TradingView alerts keep their own targets.
 - [x] Kill-switch check: both kills (2026-12-19 12:45 UTC, 2026-12-20 10:25 UTC) were the explore profile's
       automatic 15-losing-trades-a-day limit, not the 5% dollar limit (day P&L was −$55 and −$26) or a manual kill.
 - [x] Crypto coin list (2026-12-20): `TRADEBOT_CRYPTO_COINS` = BTC, ETH, SOL, XRP, ZEC, HYPE, NEAR, VVV, TAO, DOGE

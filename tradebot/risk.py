@@ -89,6 +89,9 @@ class AccountState:
 
 
 FIXED_TARGET_SETUPS = {"J: ceiling target"}
+# The bot's own strategies, whose targets may be widened for fees. Manual trades ("M: ..."),
+# TradingView alerts and chart-level targets (J) keep the target they were given.
+WIDENABLE_SETUPS = set("ABCEFGHI")
 
 
 class RiskManager:
@@ -161,11 +164,39 @@ class RiskManager:
         note = f"stop widened from {sig.stop:g} to {stop:g} ({floor:.2%} floor)"
         return replace(sig, stop=stop, target2=target), note
 
+    def net_reward_risk_needed(self, asset: AssetClass) -> float:
+        """Reward:risk a target must reach after round-trip fees (0 = only has to beat fees)."""
+        c = self.cfg
+        net = c.min_net_reward_risk
+        if isinstance(net, dict):
+            net = net.get(asset)
+        return c.min_reward_risk if net is None else net
+
+    def widen_target_for_fees(self, sig: Signal) -> tuple[Signal, str | None]:
+        """Explore profile: push a strategy's final target out until it is worth the required R
+        after round-trip fees (fees are added to the reward and to the risk). Chart-level targets
+        (J's average ceiling) are kept as they are and must qualify on their own."""
+        letter = sig.setup[:1] if sig.setup[1:2] == ":" else ""
+        if not self.cfg.widen_targets_for_fees or letter not in WIDENABLE_SETUPS or sig.setup in FIXED_TARGET_SETUPS:
+            return sig, None
+        need, rate = self.net_reward_risk_needed(sig.asset_class), self.fee_rate(sig.asset_class)
+        if need <= 0 or rate <= 0 or not (0 < (sig.stop or 0) < sig.entry):
+            return sig, None
+        fee = 2 * rate * sig.entry
+        want = sig.entry + fee + need * (sig.entry - sig.stop + fee)
+        old = sig.target2 if sig.target2 is not None else sig.target1
+        if old is not None and old >= want:
+            return sig, None
+        nd = 2 if sig.asset_class is AssetClass.STOCK else 8
+        target = math.ceil(want * 10 ** nd) / 10 ** nd
+        return replace(sig, target2=target), f"target widened from {old:g} to {target:g} ({need:g}R after fees)"
+
     def evaluate(self, sig: Signal, s: AccountState, now: datetime | None = None) -> Decision:
         c = self.cfg
         now = now or datetime.now(timezone.utc)
         blocks: list[str] = []
         sig, floor_note = self.apply_stop_floor(sig)
+        sig, widen_note = self.widen_target_for_fees(sig)
 
         if sig.side != "BUY":
             blocks.append("long-only in v0.1")
@@ -184,10 +215,7 @@ class RiskManager:
                 # Fees count: reward and risk measured after round-trip fees.
                 fee = 2 * self.fee_rate(sig.asset_class) * sig.entry
                 net_rr = (target - sig.entry - fee) / (sig.entry - sig.stop + fee)
-                net = c.min_net_reward_risk
-                if isinstance(net, dict):
-                    net = net.get(sig.asset_class)
-                need = c.min_reward_risk if net is None else net
+                need = self.net_reward_risk_needed(sig.asset_class)
                 if net_rr < need - 1e-6 or (need <= 0 and net_rr <= 0):
                     blocks.append(
                         f"after fees reward:risk is {net_rr:.2f} (need {'>' if need <= 0 else ''}{need:g}); "
@@ -211,7 +239,8 @@ class RiskManager:
         if plan.quantity <= 0:
             return Decision(False, ["position size rounds to zero at this risk and cap"])
         head = f"all {len(self.rule_names())} rules pass" + (" (explore profile)" if c.profile == "explore" else "")
-        return Decision(True, [head] + ([floor_note] if floor_note else []) + plan.notes, plan)
+        notes = [n for n in (floor_note, widen_note) if n]
+        return Decision(True, [head] + notes + plan.notes, plan)
 
     def day_limit_hit(self, s: AccountState) -> bool:
         """After a trade closes: should the kill switch go on for the rest of the day?"""

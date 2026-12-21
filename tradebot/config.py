@@ -59,6 +59,9 @@ class RiskConfig:
     # this many R below the highest price seen. None = off (strict rulebook).
     trailing_start_r: float | None = None
     trailing_distance_r: float = 1.0
+    # Push a strategy's final target out until it meets min_net_reward_risk after fees
+    # (instead of blocking the trade). Chart-level targets (J) are never moved.
+    widen_targets_for_fees: bool = False
     profile: str = "strict"
 
     @classmethod
@@ -91,6 +94,7 @@ class RiskConfig:
             # were most of the crypto loss in the first 51 paper trades; stocks: target only has
             # to beat round-trip fees
             min_net_reward_risk={AssetClass.CRYPTO: 2.0, AssetClass.STOCK: 0.0},
+            widen_targets_for_fees=True,   # crypto B/F/I: aim for 2R after fees instead of being blocked
             stop_floor_pct={AssetClass.CRYPTO: 0.006, AssetClass.STOCK: 0.0015},
             trailing_start_r=1.0,
             trailing_distance_r=1.0,

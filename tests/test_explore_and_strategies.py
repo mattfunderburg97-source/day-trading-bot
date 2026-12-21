@@ -90,9 +90,11 @@ def test_explore_widens_tight_crypto_stop_and_passes_where_strict_blocks():
     sig = Signal("DOGE-USD", AssetClass.CRYPTO, "B: VWAP pullback", 0.40, 0.399, target2=0.402)
     strict = RiskManager(RiskConfig()).evaluate(sig, state(), et(10, 0))
     assert not strict.approved   # DOGE not in the rulebook universe and fees swamp the stop
-    # with the crypto fee rule back at 2R after fees, a widened 2R-gross target is blocked ...
-    assert not RiskManager(RiskConfig.explore()).evaluate(sig, state(), et(10, 0)).approved
-    # ... so check the stop widening itself with the old "beat fees" crypto setting
+    # with the crypto fee rule at 2R after fees, the 2R-gross target is pushed out until it qualifies
+    wide = RiskManager(RiskConfig.explore()).evaluate(sig, state(), et(10, 0))
+    assert wide.approved, wide.reasons
+    assert any("target widened" in r for r in wide.reasons) and wide.plan.signal.target2 > 0.40 + 2 * 0.40 * 0.006
+    # the stop widening itself, with the old "beat fees" crypto setting
     d = RiskManager(RiskConfig.explore(min_net_reward_risk={AssetClass.CRYPTO: 0.0})).evaluate(sig, state(), et(10, 0))
     assert d.approved, d.reasons
     assert d.plan.signal.stop == pytest.approx(0.40 * (1 - 0.006))
