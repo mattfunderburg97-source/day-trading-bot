@@ -31,6 +31,25 @@ these alive and restarts any that stop. Settings live in `.env`; `docs/DEPLOY_CH
   Alpaca's crypto list and fees differ from Coinbase's.
 - TradingView set-up: `docs/TRADINGVIEW.md`. Copy trading: `docs/research/COPY_TRADING.md`.
 
+## Market scout (side project: watch-only, for trading by hand)
+
+`tradebot scout` never places orders. It ranks what is moving so you can trade manually, with the
+reasons shown: stocks in play (Alpaca top gainers/losers/most active, % change, gap, volume pace,
+last 24 h of headlines), Coinbase crypto movers, futures for market mood (ES, NQ, oil, gold, VIX;
+needs the `[stocks]` extra), and a **smart money** table of what Hyperliquid's most consistent
+winners hold right now.
+
+```bash
+tradebot scout                  # one scan, printed + saved
+tradebot scout --watch 5        # rescan every 5 min, Discord/ntfy alert when a new name enters the top 5
+```
+
+Each scan writes `scout.html` (also served by the daemon at `/scout`, phone-friendly),
+`scout.json`, and `scout_tradingview.txt` (TradingView watchlist > Import list). Set
+`TRADEBOT_SCOUT=5` in `.env` to have `run_forever.py` keep it running. Stocks need the Alpaca keys;
+crypto, futures and smart money need none. How to use it day to day:
+[`docs/MANUAL_TRADING_GUIDE.md`](docs/MANUAL_TRADING_GUIDE.md).
+
 ## Install
 
 ```bash
@@ -180,6 +199,7 @@ tradebot/
   live.py           24 h price series for the dashboard's live charts (/api/live)
   copytrade.py      setup K: copy Hyperliquid leaders' new longs
   tunnel.py         Cloudflare quick tunnel for TradingView alerts
+  scout.py          watch-only market scout: movers, news, futures, smart money, TradingView list
 data/history/       daily prices for research and to seed the trend sleeves (BTC, ETH, SPY, AAPL)
 docs/research/      RESEARCH.md (method, results, caveats) and results.md
 deploy/             run_forever.py (restart on crash), tradebot.service (Linux)
