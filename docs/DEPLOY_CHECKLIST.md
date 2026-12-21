@@ -65,10 +65,11 @@ Last updated: 2026-12-19.
 
 ## To do: needs you
 
-- [ ] **Move the journal out of OneDrive (recommended).** `journal.db` (SQLite) sits in the OneDrive-synced
-      project folder and is written every loop; sync can lock or conflict it. Stop the task, move `journal.db`
-      to a non-synced folder (for example `C:\tradebot-data\journal.db`), set `TRADEBOT_JOURNAL` to that path
-      in `.env`, start the task. Back it up by copying the file once a week.
+- [x] **Move the journal out of OneDrive.** ✅ 2026-12-20. The live journal is now
+      `C:\tradebot-data\journal.db` (`TRADEBOT_JOURNAL` in `.env`). Copied while the task was stopped,
+      integrity check ok, same 51 trades / 0 open before and after. The old file is kept in the project
+      folder as `journal.db.old-onedrive` (git-ignored); delete it once you are happy. Back up
+      `C:\tradebot-data\journal.db` by copying it once a week (stop the task first, or copy while idle).
 - [ ] **Start before logon (optional).** Today the bot starts when you log in, so after a reboot it waits for
       you. To start at boot instead, change the task's trigger to "At startup" and "Run whether user is
       logged on or not" in Task Scheduler (asks for admin and your password).
