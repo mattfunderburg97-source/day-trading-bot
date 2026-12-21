@@ -485,6 +485,17 @@ def cmd_replay(a) -> int:
     return 0
 
 
+def cmd_tunnel(a) -> int:
+    """Cloudflare quick tunnel to the webhook-only port, for TradingView alerts."""
+    from .tunnel import run
+    port = a.port or int(env_float("WEBHOOK_PUBLIC_PORT", 0))
+    if not port:
+        print("set WEBHOOK_PUBLIC_PORT in .env (e.g. 8788) so the daemon opens its webhook-only port")
+        return 2
+    n = _notifier()
+    return run(port, notify=(lambda text: n.send(text, key=None, wait=True)) if n.enabled else None)
+
+
 def cmd_daemon(a) -> int:
     import queue
     import signal as _signal
@@ -528,6 +539,14 @@ def cmd_daemon(a) -> int:
                                page_fn=lambda: page, commands=d.commands, live_fn=live.get)
         server.start()
         print(f"dashboard: http://{a.host}:{server.port}/   webhook: http://{a.host}:{server.port}/webhook")
+    public = None
+    public_port = int(env_float("WEBHOOK_PUBLIC_PORT", 0))
+    if public_port and secret:
+        # Webhook-only listener for a public tunnel (Cloudflare): localhost only, and it serves
+        # nothing but POST /webhook (+ a bare /health). No dashboard, prices, controls or state.
+        public = WebhookServer("127.0.0.1", public_port, secret, alerts, lambda: {"ok": True})
+        public.start()
+        print(f"public webhook (for the tunnel): http://127.0.0.1:{public.port}/webhook only")
     stopping = []
     _signal.signal(_signal.SIGTERM, lambda *_: stopping.append(1))
     print(f"daemon running (paper). Trend accounts: {[r.gw.account for r in runners]}. "
@@ -540,6 +559,8 @@ def cmd_daemon(a) -> int:
     finally:
         if server:
             server.stop()
+        if public:
+            public.stop()
         notifier.send("tradebot daemon stopped", key="stop", wait=True)
     return 0
 
@@ -670,6 +691,10 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--journal", default="replay.db", help="a NEW journal file (never your real one)")
     rp.add_argument("--html", help="also write a dashboard page with the results baked in")
     rp.set_defaults(fn=cmd_replay)
+    tn = sub.add_parser("tunnel", help="Cloudflare quick tunnel to the webhook-only port (TradingView alerts)")
+    tn.add_argument("--port", type=int, default=0, help="local port (default: WEBHOOK_PUBLIC_PORT)")
+    tn.set_defaults(fn=cmd_tunnel)
+
     dm = sub.add_parser("daemon", help="24/7 loop: trend sleeves + TradingView webhook + alerts (paper)")
     dm.add_argument("--interval", type=float, default=30.0)
     dm.add_argument("--host", default="127.0.0.1")

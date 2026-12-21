@@ -93,11 +93,20 @@ Last updated: 2026-12-19.
       `C:\tradebot-data\journal.db` by copying it once a week (stop the task first, or copy while idle).
 - [x] **Start at boot.** ✅ 2026-12-20. The task now has an "At startup" trigger (1 min delay) plus the old logon
       trigger, and runs "whether user is logged on or not" as S4U (no password stored; internet works, network
-      drives don't). It runs in the background session, so stopping it by hand needs an admin
-      `schtasks /End /TN "tradebot daemon"` (or Task Scheduler → End).
+      drives don't). It runs in the background session (no window); restart it with
+      `schtasks /End /TN "tradebot daemon"` then `schtasks /Run /TN "tradebot daemon"` (no admin needed).
 - [ ] **Webull sandbox keys (optional).** Only for routing stock day trades (setups A–C) to the Webull
       sandbox; without them those trades use the local paper simulator.
-- [ ] **TradingView alerts (optional).** Needs a public HTTPS tunnel to port 8787 (for example Cloudflare Tunnel).
+- [x] **Tunnel for TradingView alerts.** ✅ 2026-12-20. cloudflared 2026.12.2 installed (winget, Cloudflare-signed).
+      `TRADEBOT_TUNNEL=quick` makes the supervisor run `tradebot tunnel`: a free Cloudflare quick tunnel
+      (no account) to a webhook-only listener on 127.0.0.1:8788 (`WEBHOOK_PUBLIC_PORT`). Through it only
+      `POST /webhook` (secret required) and a bare `/health` answer; dashboard, prices and controls return 404.
+      The https://…trycloudflare.com address **changes on every restart**: the new one goes to Discord and to
+      `C:\tradebot-data\tunnel_url.txt`. Tested from the internet side: wrong secret 401, signed alert accepted.
+- [ ] **TradingView alerts: needs you.** Create an alert in TradingView with "Webhook URL" = the address from
+      Discord and the JSON message from the chat (needs a paid TradingView plan with 2-factor sign-in on).
+      Update the URL in your alerts whenever Discord posts a new one. For a fixed address later: a named
+      Cloudflare tunnel (free Cloudflare account + a domain).
 
 ---
 
