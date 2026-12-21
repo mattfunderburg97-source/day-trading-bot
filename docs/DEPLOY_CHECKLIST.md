@@ -106,6 +106,11 @@ Last updated: 2026-12-19.
       `POST /webhook` (secret required) and a bare `/health` answer; dashboard, prices and controls return 404.
       The https://…trycloudflare.com address **changes on every restart**: the new one goes to Discord and to
       `C:\tradebot-data\tunnel_url.txt`. Tested from the internet side: wrong secret 401, signed alert accepted.
+- [x] **TradingView charts + alert format (2026-12-21).** Dashboard Charts tab (key 7) embeds TradingView's
+      live chart for every coin, held position and stock. The webhook now accepts TradingView tickers
+      (COINBASE:BTCUSD, BYBIT:ETHUSDT, NASDAQ:AAPL), Pine Script strategy alerts
+      (`{"secret": "...", "order": {{strategy.order.alert_message}}}`) and answers sell/exit alerts "ignored".
+      Fixed: ZEC/XRP/HYPE/... alerts were treated as stocks. Set-up guide: docs/TRADINGVIEW.md.
 - [ ] **TradingView alerts: needs you.** Create an alert in TradingView with "Webhook URL" = the address from
       Discord and the JSON message from the chat (needs a paid TradingView plan with 2-factor sign-in on).
       Update the URL in your alerts whenever Discord posts a new one. For a fixed address later: a named

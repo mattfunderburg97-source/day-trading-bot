@@ -53,19 +53,47 @@ def _num(payload: dict, key: str, required: bool = True) -> float | None:
     return x
 
 
+class Ignored(Exception):
+    """A valid, signed alert the bot deliberately does nothing with (answered 200)."""
+
+
+_QUOTES = ("USDT", "USDC", "USD")
+
+
+def normalize_symbol(raw: str, crypto_universe=CRYPTO_UNIVERSE) -> tuple[str, AssetClass]:
+    """TradingView tickers -> the bot's symbols: COINBASE:BTCUSD / BINANCE:BTCUSDT / BTCUSD / BTC-USD
+    -> BTC-USD (crypto); NASDAQ:AAPL / AAPL -> AAPL (stock)."""
+    exch, _, sym = raw.upper().strip().rpartition(":")
+    sym = sym.replace("/", "-")
+    known = {s.upper() for s in crypto_universe}
+    if sym in known or sym.endswith(("-USD", "-USDC", "-USDT")):
+        base, quote = sym.rsplit("-", 1)
+        return f"{base}-USD" if quote == "USDT" else sym, AssetClass.CRYPTO
+    cryptoish = exch in {"COINBASE", "BINANCE", "BYBIT", "KRAKEN", "BITSTAMP", "CRYPTO", "OKX", "GEMINI"}
+    for q in _QUOTES:
+        if cryptoish and sym.endswith(q) and len(sym) > len(q):
+            return f"{sym[:-len(q)]}-USD" if q == "USDT" else f"{sym[:-len(q)]}-{q}", AssetClass.CRYPTO
+    return sym, AssetClass.STOCK
+
+
 def parse_alert(payload: dict, secret: str, crypto_universe=CRYPTO_UNIVERSE) -> tuple[Signal, str | None]:
-    """Validate an incoming alert. Returns (signal, alert id). Raises PermissionError / ValueError."""
+    """Validate an incoming alert. Returns (signal, alert id). Raises PermissionError / ValueError /
+    Ignored. A Pine Script strategy can send its fields in "order" (the alert message
+    {"secret": "...", "order": {{strategy.order.alert_message}}}) so the secret never sits in the script."""
     if not secret:
         raise ValueError("webhook secret is not configured")
     if not hmac.compare_digest(str(payload.get("secret", "")).encode(), secret.encode()):
         raise PermissionError("bad secret")
-    symbol = str(payload.get("symbol", "")).upper().strip()
-    if not _SYMBOL.match(symbol):
-        raise ValueError("bad symbol")
+    if isinstance(payload.get("order"), dict):
+        payload = {**payload["order"], "secret": payload["secret"]}
     side = str(payload.get("side", "buy")).lower()
+    if side in ("sell", "exit", "close"):
+        raise Ignored("sell/exit alert ignored: the bot manages its own exits (stop, target, time stop)")
     if side != "buy":
         raise ValueError("long-only: side must be buy")
-    asset = AssetClass.CRYPTO if symbol in {s.upper() for s in crypto_universe} else AssetClass.STOCK
+    symbol, asset = normalize_symbol(str(payload.get("symbol", "")), crypto_universe)
+    if not _SYMBOL.match(symbol):
+        raise ValueError("bad symbol")
     entry, stop, target = _num(payload, "entry"), _num(payload, "stop"), _num(payload, "target")
     tsh = _num(payload, "time_stop_hours", required=False)
     exit_by = payload.get("exit_by_et")
@@ -184,6 +212,9 @@ class WebhookServer:
                     if not isinstance(payload, dict):
                         raise ValueError("body must be a JSON object")
                     sig, alert_id = parse_alert(payload, secret)
+                except Ignored as e:
+                    log_fn(f"webhook: {e}")
+                    return self._send(200, {"status": str(e)})
                 except PermissionError:
                     log_fn("webhook rejected: bad secret")
                     return self._send(401, {"error": "unauthorized"})

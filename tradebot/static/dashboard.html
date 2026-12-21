@@ -70,6 +70,8 @@ svg{display:block;width:100%}
 .state.hold,.ok{color:var(--ok)}.state.cash{color:var(--mute)}.state.wait,.no{color:var(--alarm)}
 .mini{display:grid;gap:8px}
 .mini .row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:baseline;border-bottom:1px solid var(--line);padding-bottom:8px}
+.tvbar{display:flex;flex-wrap:wrap;gap:12px;margin:8px 0 12px}.tvbar select{font:inherit;padding:6px 8px;margin-left:6px}
+.tvbox{height:min(70vh,620px);min-height:380px;border-radius:8px;overflow:hidden}.tvbox iframe{width:100%;height:100%;border:0}
 .mkts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:14px}
 .mkt header{all:unset;display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap}
 .mkt dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0 0}
@@ -188,6 +190,7 @@ details code{font-size:13px}
   <button role="tab" id="t-trades" aria-controls="trades">Trades<kbd>4</kbd></button>
   <button role="tab" id="t-log" aria-controls="log">Log<kbd>5</kbd></button>
   <button role="tab" id="t-controls" aria-controls="controls">Controls<kbd>6</kbd></button>
+  <button role="tab" id="t-charts" aria-controls="charts">Charts<kbd>7</kbd></button>
 </div></nav>
 
 <main>
@@ -231,6 +234,16 @@ details code{font-size:13px}
   <h2 id="mktTitle">Markets</h2>
   <p class="legend"><span><i style="background:var(--s1)"></i>Daily close</span><span><i style="background:var(--s2)"></i>100-day average</span><span><i style="background:var(--alarm)"></i>Disaster stop, when holding</span></p>
   <div class="mkts" id="mkts"></div>
+</div></div></section>
+
+<section role="tabpanel" id="charts" aria-labelledby="t-charts" hidden><div class="band"><div class="wrap">
+  <div class="sec"><h2>TradingView chart</h2><span class="sub" id="tvNote">live chart from TradingView; loads when you open this tab</span></div>
+  <div class="tvbar">
+    <label>Symbol <select id="tvSym"></select></label>
+    <label>Bars <select id="tvInt"><option value="1">1 min</option><option value="5" selected>5 min</option><option value="15">15 min</option><option value="60">1 hour</option><option value="D">1 day</option></select></label>
+  </div>
+  <div class="tvbox" id="tvBox"><p class="empty">Open this tab to load the chart.</p></div>
+  <p class="legend">Use the Indicators button in the chart to add moving averages, VWAP or RSI, and the search box to change the symbol. This is TradingView's own chart: the bot's trades are on the Overview tab.</p>
 </div></div></section>
 
 <section role="tabpanel" id="accounts" aria-labelledby="t-accounts" hidden><div class="band"><div class="wrap">
@@ -279,7 +292,7 @@ details code{font-size:13px}
     <div class="card">
       <label class="switch"><input type="checkbox" id="keysOn"> Keyboard shortcuts</label>
       <dl class="keys">
-        <dt><kbd>1</kbd>–<kbd>6</kbd></dt><dd>switch tabs</dd>
+        <dt><kbd>1</kbd>–<kbd>7</kbd></dt><dd>switch tabs</dd>
         <dt><kbd>P</kbd></dt><dd>pause (asks first)</dd>
         <dt><kbd>R</kbd></dt><dd>resume (asks first)</dd>
         <dt><kbd>K</kbd></dt><dd>kill switch (asks first)</dd>
@@ -339,7 +352,7 @@ const isLive = () => S && S.mode === 'live';
 function toast(msg, ms = 3500) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', ms); }
 
 // ---------- tabs ----------
-const TABS = ['overview', 'markets', 'accounts', 'trades', 'log', 'controls'];
+const TABS = ['overview', 'markets', 'accounts', 'trades', 'log', 'controls', 'charts'];
 function tab(name, focus) {
   if (!TABS.includes(name)) name = 'overview';
   for (const t of TABS) {
@@ -350,6 +363,7 @@ function tab(name, focus) {
   if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);
   if (name === 'overview') draw();
   if (name === 'markets') drawMarkets();
+  if (name === 'charts') drawTV();
 }
 $('tabs').addEventListener('click', e => { const b = e.target.closest('[role=tab]'); if (b) tab(b.id.slice(2)); });
 $('tabs').addEventListener('keydown', e => {
@@ -357,6 +371,36 @@ $('tabs').addEventListener('keydown', e => {
   if (e.key === 'ArrowRight') tab(TABS[(i + 1) % TABS.length], true);
   if (e.key === 'ArrowLeft') tab(TABS[(i + TABS.length - 1) % TABS.length], true);
 });
+
+// ---------- TradingView chart (Charts tab) ----------
+// TradingView's free embeddable Advanced Chart, built as a plain iframe (no third-party script on
+// this page). Crypto uses Coinbase's feed on TradingView; stocks use TradingView's default listing.
+const TV_STOCKS = ['SPY', 'QQQ', 'AAPL', 'NVDA', 'TSLA'];
+const tvSymbol = s => s.endsWith('-USD') ? 'COINBASE:' + s.replace('-', '') : s;
+let tvShown = '';
+function tvOptions() {
+  const held = (S && S.positions || []).map(p => p.symbol);
+  const coins = (LIVE && LIVE.series || []).map(x => x.symbol);
+  const all = [...new Set([...held, ...coins, 'BTC-USD', 'ETH-USD', ...TV_STOCKS])];
+  const sel = $('tvSym'), cur = sel.value;
+  sel.innerHTML = all.map(x => `<option value="${esc(x)}">${esc(x)}${held.includes(x) ? ' (held)' : ''}</option>`).join('');
+  sel.value = all.includes(cur) ? cur : all[0];
+}
+function drawTV() {
+  tvOptions();
+  const sym = $('tvSym').value, iv = $('tvInt').value, key = sym + '|' + iv;
+  if (key === tvShown) return;
+  tvShown = key;
+  const q = new URLSearchParams({ symbol: tvSymbol(sym), interval: iv, theme: 'dark', style: '1',
+    timezone: 'America/New_York', locale: 'en', withdateranges: '1', allow_symbol_change: '1',
+    hide_side_toolbar: '0', saveimage: '0',
+    studies: JSON.stringify(['MASimple@tv-basicstudies', 'MASimple@tv-basicstudies', 'VWAP@tv-basicstudies', 'RSI@tv-basicstudies']) });
+  $('tvBox').innerHTML = `<iframe title="TradingView chart of ${esc(sym)}" loading="lazy" referrerpolicy="no-referrer"
+    src="https://s.tradingview.com/widgetembed/?${q}"></iframe>`;
+  $('tvNote').textContent = `${sym} on TradingView, ${$('tvInt').selectedOptions[0].text} bars`;
+}
+$('tvSym').addEventListener('change', drawTV);
+$('tvInt').addEventListener('change', drawTV);
 
 // ---------- log text ----------
 function eventText(e) {
@@ -412,7 +456,7 @@ function render(s) {
   $('hold').textContent = `${s.sleeves.filter(x => x.qty > 0).length} of ${s.sleeves.length}`;
 
   renderGoal(s.goal);
-  renderPositions(s.positions || []); if (typeof drawLive === "function") drawLive();
+  renderPositions(s.positions || []); if (typeof drawLive === "function") drawLive(); tvOptions();
 
   // needs attention
   const attn = [];
@@ -700,7 +744,7 @@ document.addEventListener('keydown', e => {
   if (!$('keysOn').checked || e.ctrlKey || e.metaKey || e.altKey || dlg.open) return;
   if (e.target.closest('input,textarea,select')) return;
   const k = e.key.toLowerCase();
-  if (k >= '1' && k <= '6') { tab(TABS[+k - 1], true); }
+  if (k >= '1' && k <= '7') { tab(TABS[+k - 1], true); }
   else if (k === 'p') ask('pause');
   else if (k === 'r') ask('resume');
   else if (k === 'k') ask('kill');
@@ -802,7 +846,7 @@ async function pollLive() {
   try {
     const r = await fetch('/api/live', {cache: 'no-store'});
     if (!r.ok) { $('liveNote').textContent = `live prices: HTTP ${r.status}`; return; }
-    LIVE = await r.json(); drawLive();
+    LIVE = await r.json(); drawLive(); tvOptions();
   } catch (e) { $('liveNote').textContent = 'live prices: cannot reach the bot'; }
 }
 function drawLive() {
@@ -854,6 +898,7 @@ tab(location.hash.slice(1));
 if (embedded) { render(embedded); $('live').innerHTML = '<p class="empty">Live charts show in the running dashboard.</p>'; }
 else { poll(); pollLive(); setInterval(poll, 15000); setInterval(pollLive, 15000); }
 if (store.get('voice', false) && Rec) setVoice(true);
+
 }
 </script>
 </body>

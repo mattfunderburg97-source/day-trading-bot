@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 from .brokers import PaperBroker
 from .brokers.coinbase import CoinbaseBroker
-from .config import RiskConfig, env_float, load_dotenv, risk_config_from_env
+from .config import env_float, load_dotenv, risk_config_from_env
 from .engine import bar_close, enabled_setups, scan_crypto, scan_stock, trade_card
 from .gateway import OrderGateway
 from .journal import MISTAKE_TAGS, Journal
@@ -273,8 +273,6 @@ def cmd_positions(a) -> int:
 
 def _history_bars(asset: AssetClass, symbol: str, days: int) -> list:
     """5-minute bars for the last `days` days: Coinbase public candles (crypto) or Alpaca IEX (stocks)."""
-    from datetime import timedelta
-    from .models import Bar
     if asset is AssetClass.CRYPTO:
         from .data import CoinbasePublicData
         data = CoinbasePublicData()

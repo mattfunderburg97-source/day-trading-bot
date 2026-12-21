@@ -37,7 +37,7 @@ def test_parse_alert_builds_a_rulebook_signal():
 
 @pytest.mark.parametrize("change, err", [
     ({"secret": "nope"}, PermissionError), ({"stop": None}, ValueError), ({"entry": "abc"}, ValueError),
-    ({"entry": float("nan")}, ValueError), ({"target": -1}, ValueError), ({"side": "sell"}, ValueError),
+    ({"entry": float("nan")}, ValueError), ({"target": -1}, ValueError), ({"side": "short"}, ValueError),
     ({"symbol": "BTC USD; drop"}, ValueError), ({"exit_by_et": "25:00"}, ValueError),
 ])
 def test_parse_alert_rejects_bad_input(change, err):

@@ -65,3 +65,26 @@ def test_supervisor_adds_tunnel_only_when_asked(monkeypatch):
     assert [c.name for c in rf.build_children()] == ["daemon"]
     monkeypatch.setenv("TRADEBOT_TUNNEL", "quick")
     assert [c.name for c in rf.build_children()] == ["daemon", "tunnel"]
+
+
+def test_tradingview_symbols_are_normalized():
+    from tradebot.models import AssetClass
+    from tradebot.webhook import normalize_symbol
+    assert normalize_symbol("COINBASE:BTCUSD") == ("BTC-USD", AssetClass.CRYPTO)
+    assert normalize_symbol("BYBIT:ETHUSDT") == ("ETH-USD", AssetClass.CRYPTO)
+    assert normalize_symbol("ZEC-USD") == ("ZEC-USD", AssetClass.CRYPTO)      # was wrongly a stock before
+    assert normalize_symbol("hype-usdt") == ("HYPE-USD", AssetClass.CRYPTO)
+    assert normalize_symbol("NASDAQ:AAPL") == ("AAPL", AssetClass.STOCK)
+    assert normalize_symbol("SPY") == ("SPY", AssetClass.STOCK)
+
+
+def test_pine_order_payload_and_exit_alerts():
+    import pytest
+    from tradebot.webhook import Ignored, parse_alert
+    sig, aid = parse_alert({"secret": SECRET, "order": {"id": "t1", "symbol": "COINBASE:SOLUSD",
+                            "setup": "ema 20/50", "entry": 100, "stop": 97, "target": 106}}, SECRET)
+    assert (sig.symbol, sig.setup, sig.target2, aid) == ("SOL-USD", "TV: ema 20/50", 106, "t1")
+    with pytest.raises(Ignored):
+        parse_alert({"secret": SECRET, "order": {"side": "sell", "symbol": "SOLUSD"}}, SECRET)
+    with pytest.raises(PermissionError):
+        parse_alert({"secret": "nope", "order": {"symbol": "SOL-USD"}}, SECRET)

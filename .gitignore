@@ -16,3 +16,5 @@ daemon.log.1
 autopilot-*.log
 autopilot-*.log.1
 journal.db.old-*
+tunnel.log
+tunnel.log.1

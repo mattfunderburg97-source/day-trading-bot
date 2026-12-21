@@ -77,3 +77,12 @@ def test_dashboard_page_has_live_section():
     from tradebot.dashboard import page_html
     html = page_html()
     assert 'id="live"' in html and "/api/live" in html and "function drawLive" in html
+
+
+def test_page_has_the_tradingview_charts_tab():
+    from tradebot.dashboard import page_html
+    html = page_html()
+    assert 'id="t-charts"' in html and 'id="tvBox"' in html
+    assert "s.tradingview.com/widgetembed/" in html and "COINBASE:" in html
+    # chart constants are declared before the first tab() call (opening /#charts used to crash)
+    assert html.index("const TV_STOCKS") < html.index("tab(location.hash.slice(1))")

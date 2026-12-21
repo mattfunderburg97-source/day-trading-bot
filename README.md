@@ -14,6 +14,23 @@ A **paper trading** bot that turns the *Day Trading Rulebook v0.1* into code:
 
 Not financial advice. Most new day traders lose money; this exists to practice the process safely.
 
+## How it runs today (paper only, updated 2026-12-21)
+
+One Windows scheduled task ("tradebot daemon", starts at boot) runs `deploy/run_forever.py`, which keeps
+these alive and restarts any that stop. Settings live in `.env`; `docs/DEPLOY_CHECKLIST.md` is the full log.
+
+| Process | What it does | Where trades go |
+|---|---|---|
+| `daemon` | dashboard + webhook on port 8787 (home network), trend sleeves (Setup D), copy trading (K), heartbeat, Discord alerts | trend: **Alpaca paper**; copies: `coinbase` |
+| `run crypto --auto` | 10 coins (`TRADEBOT_CRYPTO_COINS`), setups B C F I J, every bar | local Coinbase **simulator** (`coinbase`, $3k) |
+| `run stocks … --auto` | SPY QQQ AAPL NVDA TSLA + 50 most active, all setups, 09:35–15:45 ET | **Alpaca paper** (`webull` account name, $10k) |
+| `tunnel` | Cloudflare quick tunnel to a webhook-only port, for TradingView alerts | – |
+
+- Journal: `C:\tradebot-data\journal.db` (`TRADEBOT_JOURNAL`). Dashboard: http://192.168.4.24:8787 (Charts tab = TradingView).
+- Only stock and trend orders appear on alpaca.markets. Crypto day trades are simulated locally because
+  Alpaca's crypto list and fees differ from Coinbase's.
+- TradingView set-up: `docs/TRADINGVIEW.md`. Copy trading: `docs/research/COPY_TRADING.md`.
+
 ## Install
 
 ```bash
@@ -158,10 +175,15 @@ tradebot/
   data/             coinbase_public.py (no key), stocks.py (yfinance), csv_source.py
   journal.py        SQLite trades + audit events, stats, CSV export
   engine.py, cli.py
+  setups/chart.py   E-J chart setups (EMA cross, RSI, Bollinger, MACD, Donchian, ceiling target)
+  universe.py       topN / activeN symbol lists, crypto liquidity floor
+  live.py           24 h price series for the dashboard's live charts (/api/live)
+  copytrade.py      setup K: copy Hyperliquid leaders' new longs
+  tunnel.py         Cloudflare quick tunnel for TradingView alerts
 data/history/       daily prices for research and to seed the trend sleeves (BTC, ETH, SPY, AAPL)
 docs/research/      RESEARCH.md (method, results, caveats) and results.md
 deploy/             run_forever.py (restart on crash), tradebot.service (Linux)
-tests/              136 tests, all offline
+tests/              200+ tests, all offline
 ```
 
 ## Known limits of v0.1 (read before trusting it)
@@ -176,8 +198,8 @@ tests/              136 tests, all offline
 
 ## Roadmap
 
-1. First run on your machine: `scan crypto`, `webull-check`, fix anything the real APIs disagree with.
-2. Paper trade 20+ entries per setup (rulebook), weekly `journal stats` review.
+1. ~~First run on your machine~~ (done 2026-12-18).
+2. Paper trade 20+ entries per setup (rulebook), weekly `journal stats` review. **Current stage.**
 3. Webull fill reconciliation; news-calendar blackout; Slack or phone approvals instead of terminal y/N.
 4. Only after the rulebook's stage gates: live, approval-only.
 
