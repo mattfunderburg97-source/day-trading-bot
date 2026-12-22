@@ -101,18 +101,21 @@ class AlpacaPaperBroker:
 
     def place_entry(self, plan: OrderPlan) -> Fill:
         sig = plan.signal
-        o = self._market(sig.symbol, "buy", plan.quantity)
+        short = sig.side == "SELL"
+        if short and "-" in sig.symbol:
+            raise BrokerSafetyError("no crypto shorts")
+        o = self._market(sig.symbol, "sell" if short else "buy", plan.quantity)
         px, status = self._wait_fill(o, sig.entry)
         if "-" not in sig.symbol:
-            self.update_stop(sig.symbol, plan.quantity, sig.stop)
-        return Fill(sig.symbol, "BUY", plan.quantity, px, 0.0, str(o.get("id", "")), status)
+            self.update_stop(sig.symbol, plan.quantity, sig.stop, side="BUY" if short else "SELL")
+        return Fill(sig.symbol, sig.side, plan.quantity, px, 0.0, str(o.get("id", "")), status)
 
-    def update_stop(self, symbol: str, qty: float, stop: float) -> None:
+    def update_stop(self, symbol: str, qty: float, stop: float, side: str = "SELL") -> None:
         if "-" in symbol or not self.server_stops:
             return   # crypto (or server_stops off): the gateway watches the stop
         self._cancel_stop(symbol)
         o = self._request("POST", "/v2/orders", {
-            "symbol": symbol, "qty": f"{int(qty)}", "side": "sell", "type": "stop",
+            "symbol": symbol, "qty": f"{int(qty)}", "side": side.lower(), "type": "stop",
             "stop_price": f"{stop:.2f}", "time_in_force": "gtc",
         })
         self._stop_orders[symbol] = str(o.get("id", ""))
@@ -125,10 +128,11 @@ class AlpacaPaperBroker:
             except RuntimeError:
                 pass   # already filled or cancelled
 
-    def place_exit(self, symbol: str, qty: float, price: float, reason: str) -> Fill:
+    def place_exit(self, symbol: str, qty: float, price: float, reason: str, side: str = "SELL") -> Fill:
+        """side "SELL" closes a long; "BUY" buys back (covers) a short."""
         if qty <= 0:
             raise ValueError("exit qty must be positive")
         self._cancel_stop(symbol)
-        o = self._market(symbol, "sell", qty)
+        o = self._market(symbol, side.lower(), qty)
         px, status = self._wait_fill(o, price)
-        return Fill(symbol, "SELL", qty, px, 0.0, str(o.get("id", "")), status)
+        return Fill(symbol, side, qty, px, 0.0, str(o.get("id", "")), status)

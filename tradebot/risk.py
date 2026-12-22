@@ -110,6 +110,10 @@ class RiskManager:
             out.append(f"{s.losses_today} losing trades today (max {c.max_losses_per_day})")
         if s.day_pnl <= -c.daily_loss_limit * s.day_start_equity:
             out.append(f"daily loss {s.day_pnl:.2f} hit the {c.daily_loss_limit:.1%} limit")
+        if c.daily_loss_dollars is not None and s.day_pnl <= -c.daily_loss_dollars:
+            out.append(f"down ${-s.day_pnl:,.2f} today: done for the day (limit ${c.daily_loss_dollars:,.0f})")
+        if c.daily_goal_dollars is not None and s.day_pnl >= c.daily_goal_dollars:
+            out.append(f"up ${s.day_pnl:,.2f} today: daily goal ${c.daily_goal_dollars:,.0f} hit, done for the day")
         if s.week_pnl <= -c.weekly_loss_limit * s.week_start_equity:
             out.append(f"weekly loss {s.week_pnl:.2f} hit the {c.weekly_loss_limit:.0%} limit")
         if s.equity <= s.peak_equity * (1 - c.max_drawdown):
@@ -198,23 +202,28 @@ class RiskManager:
         sig, floor_note = self.apply_stop_floor(sig)
         sig, widen_note = self.widen_target_for_fees(sig)
 
-        if sig.side != "BUY":
-            blocks.append("long-only in v0.1")
+        d = sig.direction
+        if sig.side not in ("BUY", "SELL"):
+            blocks.append(f"unknown side {sig.side!r}")
+        elif sig.side == "SELL" and not (c.allow_shorts and sig.asset_class is AssetClass.STOCK):
+            blocks.append("shorts are off for this profile (long-only)")
         if sig.asset_class is not s.asset_class:
             blocks.append(f"{sig.asset_class.value} signal sent to {s.account} account")
-        if sig.stop is None or sig.stop <= 0 or sig.stop >= sig.entry:
-            blocks.append("no valid stop below entry (stop comes before entry)")
-        elif (sig.entry - sig.stop) / sig.entry < c.min_stop_distance_pct:
+        risk = d * (sig.entry - (sig.stop or 0.0))
+        if sig.stop is None or sig.stop <= 0 or risk <= 0:
+            blocks.append("no valid stop " + ("above" if d < 0 else "below") + " entry (stop comes before entry)")
+        elif risk / sig.entry < c.min_stop_distance_pct:
             blocks.append("stop is too close to entry to be real")
-        if 0 < sig.stop < sig.entry:
+        if sig.stop and sig.stop > 0 and risk > 0:
             tol = 1e-6 * sig.entry
             target = sig.target2 if sig.target2 is not None else sig.target1
-            if target < sig.entry + c.min_reward_risk * (sig.entry - sig.stop) - tol:
+            reward = d * (target - sig.entry)
+            if reward < c.min_reward_risk * risk - tol:
                 blocks.append(f"final target below {c.min_reward_risk:g}R")
             else:
                 # Fees count: reward and risk measured after round-trip fees.
                 fee = 2 * self.fee_rate(sig.asset_class) * sig.entry
-                net_rr = (target - sig.entry - fee) / (sig.entry - sig.stop + fee)
+                net_rr = (reward - fee) / (risk + fee)
                 need = self.net_reward_risk_needed(sig.asset_class)
                 if net_rr < need - 1e-6 or (need <= 0 and net_rr <= 0):
                     blocks.append(
@@ -238,13 +247,15 @@ class RiskManager:
         plan = self.size(sig, s.equity)
         if plan.quantity <= 0:
             return Decision(False, ["position size rounds to zero at this risk and cap"])
-        head = f"all {len(self.rule_names())} rules pass" + (" (explore profile)" if c.profile == "explore" else "")
+        head = f"all {len(self.rule_names())} rules pass" + (f" ({c.profile} profile)" if c.profile != "strict" else "")
         notes = [n for n in (floor_note, widen_note) if n]
         return Decision(True, [head] + notes + plan.notes, plan)
 
     def day_limit_hit(self, s: AccountState) -> bool:
         """After a trade closes: should the kill switch go on for the rest of the day?"""
         c = self.cfg
+        if c.daily_loss_dollars is not None and s.day_pnl <= -c.daily_loss_dollars:
+            return True
         return s.day_pnl <= -c.daily_loss_limit * s.day_start_equity or s.losses_today >= c.max_losses_per_day
 
     def fee_rate(self, asset: AssetClass) -> float:
@@ -254,15 +265,19 @@ class RiskManager:
         """Size from the stop, then cap by max position size. Round down, never up."""
         c = self.cfg
         fee_rate = self.fee_rate(sig.asset_class)
-        budget = c.risk_per_trade * equity
-        dist = sig.entry - sig.stop
+        budget = c.risk_dollars if c.risk_dollars is not None else c.risk_per_trade * equity
+        dist = abs(sig.entry - sig.stop)
         per_unit = dist + 2 * fee_rate * sig.entry  # round-trip fees count against risk
         raw = budget / per_unit
         cap = c.max_position_pct[sig.asset_class] * equity / sig.entry
+        if c.max_position_dollars is not None:
+            cap = min(cap, c.max_position_dollars / sig.entry)
         qty = min(raw, cap)
-        notes = [f"risk budget ${budget:.2f} ({c.risk_per_trade:.1%})"]
+        notes = [f"risk budget ${budget:.2f}" + ("" if c.risk_dollars is not None else f" ({c.risk_per_trade:.1%})")]
         if cap < raw:
-            notes.append(f"capped at {c.max_position_pct[sig.asset_class]:.0%} of account")
+            notes.append(f"capped at ${cap * sig.entry:,.0f} position (risk ${dist * math.floor(cap):,.0f} instead)"
+                         if c.max_position_dollars is not None
+                         else f"capped at {c.max_position_pct[sig.asset_class]:.0%} of account")
         if sig.asset_class is AssetClass.STOCK:
             qty = float(math.floor(qty))
         else:
@@ -276,7 +291,7 @@ class RiskManager:
     @staticmethod
     def rule_names() -> list[str]:
         return [
-            "long only", "stop below entry", "2R minimum", "2R after fees", "universe", "no duplicate symbol",
+            "long only (shorts if the profile allows)", "stop on the losing side of entry", "2R minimum", "2R after fees", "universe", "no duplicate symbol",
             "session time", "kill switch", "trades/day", "losses/day", "daily loss", "weekly loss",
             "drawdown", "max open positions", "tilt cooldown",
         ]

@@ -62,7 +62,47 @@ class RiskConfig:
     # Push a strategy's final target out until it meets min_net_reward_risk after fees
     # (instead of blocking the trade). Chart-level targets (J) are never moved.
     widen_targets_for_fees: bool = False
+    # Short selling (stocks only). Off everywhere except the SPY day-trader profile.
+    allow_shorts: bool = False
+    # Fixed-dollar limits (used instead of the % ones when set): risk per trade, stop for the
+    # day once up this much ("goal hit"), stop for the day once down this much, position cap.
+    risk_dollars: float | None = None
+    daily_goal_dollars: float | None = None
+    daily_loss_dollars: float | None = None
+    max_position_dollars: float | None = None
     profile: str = "strict"
+
+    @classmethod
+    def spyday(cls, **overrides) -> "RiskConfig":
+        """SPY day trader (paper): longs and shorts, $250 risk a trade, at most 3 trades a day,
+        one position at a time, done for the day at +$500 or -$500. No partials, no trailing:
+        one target and a time stop, chosen by the backtest (tradebot.research.daytrade)."""
+        base = dict(
+            profile="spyday",
+            allow_shorts=True,
+            risk_dollars=250.0,
+            daily_goal_dollars=500.0,
+            daily_loss_dollars=500.0,
+            max_position_dollars=100_000.0,   # no leverage beyond the $100k paper account
+            max_position_pct={AssetClass.STOCK: 1e9, AssetClass.CRYPTO: 0.0},
+            max_open_positions=1,
+            max_trades_per_day=3,
+            max_losses_per_day=3,
+            daily_loss_limit=1.0,             # the dollar limit above is the one that bites
+            weekly_loss_limit=0.05,
+            max_drawdown=0.10,
+            min_reward_risk=1.0,
+            min_net_reward_risk=0.0,
+            tilt_losses_in_row=999,
+            stock_min_price=1.0,
+            stock_max_price=1_000_000.0,
+            stock_entry_start_et="09:45",
+            stock_entry_end_et="15:30",
+            stock_flatten_et="15:55",
+            crypto_universe=frozenset({"NONE"}),
+        )
+        base.update(overrides)
+        return cls(**base)
 
     @classmethod
     def explore(cls, **overrides) -> "RiskConfig":
@@ -116,6 +156,14 @@ def risk_config_from_env() -> RiskConfig:
     profile = os.environ.get("TRADEBOT_RISK_PROFILE", "strict").strip().lower()
     if profile == "explore":
         return RiskConfig.explore(**overrides)
+    if profile == "spyday":
+        for env, key in (("SPYDAY_RISK_DOLLARS", "risk_dollars"), ("SPYDAY_DAILY_GOAL", "daily_goal_dollars"),
+                         ("SPYDAY_DAILY_LOSS", "daily_loss_dollars"), ("SPYDAY_MAX_POSITION", "max_position_dollars")):
+            if os.environ.get(env, "").strip():
+                overrides[key] = float(os.environ[env])
+        if os.environ.get("SPYDAY_MAX_TRADES", "").strip():
+            overrides["max_trades_per_day"] = int(os.environ["SPYDAY_MAX_TRADES"])
+        return RiskConfig.spyday(**overrides)
     return RiskConfig(**overrides)
 
 

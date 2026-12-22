@@ -180,8 +180,8 @@ def orb(ctx: DayContext, side: str, p: DayParams) -> DayIdea | None:
         first = not any(b.close < lo for b in after[:-1])
         cname = candles.bearish_signal(ctx.bars) if p.use_candles else "n/a"
         stop = (hi + lo) / 2 + p.stop_buffer_atr * ctx.atr
-    if not broke:
-        return None
+    if not broke or not first or ctx.hm >= p.orb_end:
+        return None   # only the first close beyond the range, inside the ORB window, is this setup
     width = (hi - lo) / hi
     entry = last.close
     checks = _common(ctx, side, p) + [

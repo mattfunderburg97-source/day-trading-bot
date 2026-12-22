@@ -55,11 +55,12 @@ def _trade_alert():
     return n.send if n.enabled else None
 
 
-def _gateway(asset: AssetClass, broker_name: str | None, auto: bool, j: Journal, alert=None) -> OrderGateway:
-    risk = RiskManager(risk_config_from_env())
+def _gateway(asset: AssetClass, broker_name: str | None, auto: bool, j: Journal, alert=None,
+             account: str | None = None, risk_cfg=None) -> OrderGateway:
+    risk = RiskManager(risk_cfg or risk_config_from_env())
     if asset is AssetClass.CRYPTO:
         broker = CoinbaseBroker(dry_run=True, fee_rate=risk.cfg.crypto_fee_rate)
-        equity, account, ttl = env_float("CRYPTO_PAPER_EQUITY", 3000), "coinbase", 30
+        equity, account, ttl = env_float("CRYPTO_PAPER_EQUITY", 3000), account or "coinbase", 30
     else:
         # None = TRADEBOT_STOCK_BROKER from .env (paper | alpaca | webull), so the
         # autopilot and the manual buy/sell/close commands always share one broker.
@@ -74,7 +75,8 @@ def _gateway(asset: AssetClass, broker_name: str | None, auto: bool, j: Journal,
             broker = AlpacaPaperBroker("webull-alpaca", server_stops=False)
         else:
             broker = PaperBroker("webull-paper")
-        equity, account, ttl = env_float("STOCK_PAPER_EQUITY", 10000), "webull", 10
+        equity, ttl = env_float("STOCK_PAPER_EQUITY", 10000), 10
+        account = account or "webull"
     return OrderGateway(account, asset, broker, j, equity, risk,
                         approver=None if auto else _prompt_approver(ttl),
                         who="Claude (paper autopilot)" if auto else "Claude (approved)", alert=alert)
@@ -145,8 +147,38 @@ def _print_scan(sym, results, gw: OrderGateway) -> None:
             print(f"  {sym:9} {name:18} skip: {why}")
 
 
+def cmd_run_spyday(a) -> int:
+    """SPY-only day trader with longs and shorts (risk profile spyday, its own journal account)."""
+    from .config import RiskConfig
+    from .spyday import SpyDayTrader
+    j = _journal()
+    os.environ["TRADEBOT_RISK_PROFILE"] = "spyday"
+    gw = _gateway(AssetClass.STOCK, a.broker, a.auto, j, alert=_trade_alert() if a.auto else None,
+                  account="spyday", risk_cfg=risk_config_from_env())
+    assert isinstance(gw.risk.cfg, RiskConfig) and gw.risk.cfg.profile == "spyday"
+    gw.base_equity = env_float("SPYDAY_EQUITY", 100_000)   # the Alpaca paper account's size
+    trader = SpyDayTrader(gw)
+    c = gw.risk.cfg
+    print(f"Running on {gw.broker.name} ({gw.broker.mode}); {'paper autopilot' if a.auto else 'every entry needs your y/N'}.")
+    print(trader.describe())
+    print(f"Risk ${c.risk_dollars:g}/trade, max {c.max_trades_per_day} trades/day, done at "
+          f"+${c.daily_goal_dollars:g} / -${c.daily_loss_dollars:g}. Ctrl-C to stop.")
+    while True:
+        now = datetime.now(timezone.utc)
+        try:
+            for line in trader.step(now):
+                print(f"{now:%H:%M} {line}", flush=True)
+        except Exception as e:   # data hiccup: log it, try again next loop
+            print(f"{now:%H:%M} spyday error: {type(e).__name__}: {str(e)[:200]}", flush=True)
+        if a.once:
+            return 0
+        time.sleep(a.interval)
+
+
 def cmd_run(a) -> int:
     from .universe import Universe
+    if a.market == "spyday":
+        return cmd_run_spyday(a)
     j = _journal()
     asset = AssetClass.CRYPTO if a.market == "crypto" else AssetClass.STOCK
     gw = _gateway(asset, a.broker, a.auto, j, alert=_trade_alert() if a.auto else None)
@@ -608,7 +640,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(fn=cmd_scan)
 
     r = sub.add_parser("run", help="scan + paper trade in a loop")
-    r.add_argument("market", choices=["crypto", "stocks"])
+    r.add_argument("market", choices=["crypto", "stocks", "spyday"])
     r.add_argument("symbols", nargs="*")
     r.add_argument("--auto", action="store_true", help="paper autopilot (rulebook stage 1): no y/N prompt")
     r.add_argument("--broker", choices=["paper", "alpaca", "webull"], default=None,

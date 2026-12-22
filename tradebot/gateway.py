@@ -21,6 +21,14 @@ from .models import AssetClass, Bar, Decision, OrderPlan, Signal
 from .market_hours import shift_for_early_close
 from .risk import AccountState, RiskManager, TrendRiskManager
 
+def _dir(t) -> int:
+    """+1 for a long trade row, -1 for a short (journals from before shorts have no side: long)."""
+    try:
+        return -1 if t["side"] == "SELL" else 1
+    except (IndexError, KeyError):
+        return 1
+
+
 PROFIT_LOCK_AT = 0.75    # explore profile: once 75% of the way to the final target...
 PROFIT_LOCK_KEEP = 0.5   # ...the stop locks in at least half of that move
 
@@ -109,17 +117,19 @@ class OrderGateway:
         fill = self.broker.place_entry(plan)
         exp = now + timedelta(hours=sig.time_stop_hours) if sig.time_stop_hours else None
         swing = sig.setup in SWING_SETUPS
+        final = sig.target2 or sig.target1
         tid = self.journal.open_trade(
             opened_at=now, account=self.account, asset_class=sig.asset_class.value, symbol=sig.symbol,
             setup=sig.setup, who=who or self.who, mode=self.broker.mode, entry=fill.price, stop=sig.stop,
-            target1=None if swing else sig.target1,
+            target1=None if swing else (final if sig.single_target else sig.target1), side=sig.side,
             target2=None if swing else (sig.target2 or sig.target1), qty=plan.quantity,
             risk_dollars=plan.risk_dollars, fees=fill.fee, time_stop_at=exp, exit_by_et=sig.exit_by_et,
             order_ids=fill.order_id, note=sig.reason,
         )
         self._log("entry", sig.symbol, now, trade_id=tid, qty=plan.quantity, price=fill.price,
                   status=fill.status, order_id=fill.order_id)
-        self._notify(f"#{tid} {sig.symbol}: bought {plan.quantity:g} @ {fill.price:.4f} ({sig.setup}), "
+        verb = "sold short" if sig.side == "SELL" else "bought"
+        self._notify(f"#{tid} {sig.symbol}: {verb} {plan.quantity:g} @ {fill.price:.4f} ({sig.setup}), "
                      f"stop {sig.stop:.4f}")
         return Decision(True, d.reasons + [f"trade #{tid} opened"], plan)
 
@@ -157,9 +167,12 @@ class OrderGateway:
     # --- position management ------------------------------------------------
     def move_stop(self, trade_id: int, new_stop: float, now: datetime | None = None) -> None:
         t = self.journal.get(trade_id)
-        if new_stop < t["stop"]:
+        if _dir(t) * (new_stop - t["stop"]) < 0:
             raise BrokerSafetyError("Never widen a stop (rulebook hard limit).")
-        self.broker.update_stop(t["symbol"], t["remaining_qty"], new_stop)
+        if _dir(t) < 0:
+            self.broker.update_stop(t["symbol"], t["remaining_qty"], new_stop, side="BUY")
+        else:
+            self.broker.update_stop(t["symbol"], t["remaining_qty"], new_stop)
         self.journal.update_trade(trade_id, stop=new_stop)
         self._log("stop_moved", t["symbol"], now or datetime.now(timezone.utc), trade_id=trade_id, stop=new_stop)
 
@@ -171,26 +184,32 @@ class OrderGateway:
             if t["symbol"] != symbol:
                 continue
             tid = t["id"]
-            if bar.low <= t["stop"]:
-                px = min(t["stop"], bar.open)  # gap through the stop fills worse
+            d = _dir(t)
+            worst = bar.low if d > 0 else bar.high     # the bar's worst price for this trade
+            best = bar.high if d > 0 else bar.low
+            past = lambda price, level: d * (price - level) >= 0   # noqa: E731  price at/through level
+            if past(t["stop"], worst):
+                # gap through the stop fills worse
+                px = min(t["stop"], bar.open) if d > 0 else max(t["stop"], bar.open)
                 actions.append(self._exit(tid, t["remaining_qty"], px, "stop", now))
                 continue
             if t["target1"] is None:  # swing setup: no partial or final target
                 pass
-            elif t["target2"] and t["target2"] <= t["target1"] and bar.high >= t["target2"]:
-                # final target at or below 2R (allowed by the explore profile): take it all there
+            elif t["target2"] and past(t["target1"], t["target2"]) and past(best, t["target2"]):
+                # final target at or inside 2R (explore profile, or a single-target trade): take it all there
                 actions.append(self._exit(tid, t["remaining_qty"], t["target2"], "final target", now))
                 continue
-            elif not t["took_partial"] and bar.high >= t["target1"]:
+            elif not t["took_partial"] and past(best, t["target1"]):
                 half = t["remaining_qty"] / 2
                 half = float(int(half)) if t["asset_class"] == "stock" else round(half, 6)
                 if half > 0:
                     actions.append(self._exit(tid, half, t["target1"], "half at 2R", now))
                 self.journal.update_trade(tid, took_partial=1)
                 if self.journal.get(tid)["status"] == "open":
-                    self.move_stop(tid, max(t["stop"], t["entry"]), now)
+                    be = max(t["stop"], t["entry"]) if d > 0 else min(t["stop"], t["entry"])
+                    self.move_stop(tid, be, now)
                 t = self.journal.get(tid)
-            if t["status"] == "open" and t["took_partial"] and t["target2"] and bar.high >= t["target2"]:
+            if t["status"] == "open" and t["took_partial"] and t["target2"] and past(best, t["target2"]):
                 actions.append(self._exit(tid, t["remaining_qty"], t["target2"], "final target", now))
                 continue
             if t["status"] == "open":
@@ -216,7 +235,7 @@ class OrderGateway:
         that nearly reaches its target and turns still banks most of the move."""
         cfg = self.risk.cfg
         start = getattr(cfg, "trailing_start_r", None)
-        if start is None or t["target1"] is None:
+        if start is None or t["target1"] is None or _dir(t) < 0:
             return None
         r0 = (t["target1"] - t["entry"]) / 2
         if r0 <= 0:
@@ -254,20 +273,24 @@ class OrderGateway:
     def _exit(self, tid: int, qty: float, price: float, reason: str, now: datetime) -> str:
         t = self.journal.get(tid)
         qty = min(qty, t["remaining_qty"])
-        fill = self.broker.place_exit(t["symbol"], qty, price, reason)
-        realized = t["realized"] + (fill.price - t["entry"]) * qty
+        d = _dir(t)
+        if d < 0:   # covering a short = buying back
+            fill = self.broker.place_exit(t["symbol"], qty, price, reason, side="BUY")
+        else:
+            fill = self.broker.place_exit(t["symbol"], qty, price, reason)
+        realized = t["realized"] + d * (fill.price - t["entry"]) * qty
         fees = t["fees"] + fill.fee
         remaining = round(t["remaining_qty"] - qty, 8)
         upd = dict(realized=realized, fees=fees, remaining_qty=remaining)
         if remaining <= 0:
             pnl = realized - fees
-            avg_exit = t["entry"] + realized / t["qty"]
+            avg_exit = t["entry"] + d * realized / t["qty"]
             upd.update(status="closed", closed_at=now, pnl=round(pnl, 2), exit_price=round(avg_exit, 6),
                        r_multiple=round(pnl / t["risk_dollars"], 2) if t["risk_dollars"] else 0.0,
                        followed_rules=1, mistake_tag="none")
         self.journal.update_trade(tid, **upd)
         self._log("exit", t["symbol"], now, trade_id=tid, qty=qty, price=fill.price, reason=reason)
-        msg = f"#{tid} {t['symbol']}: sold {qty:g} @ {fill.price:.4f} ({reason})"
+        msg = f"#{tid} {t['symbol']}: {'bought back' if d < 0 else 'sold'} {qty:g} @ {fill.price:.4f} ({reason})"
         if remaining <= 0:
             msg += f", closed P&L {upd['pnl']:+.2f}"
         self._notify(msg)
