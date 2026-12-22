@@ -34,9 +34,10 @@ def spy_sig(side="SELL", entry=600.0, stop=601.0, target=598.0):
                   single_target=True)
 
 
-def spy_gw():
+def spy_gw(cap=100_000.0):
     j = Journal(":memory:")
-    return OrderGateway("spyday", AssetClass.STOCK, PaperBroker(), j, 100_000.0, RiskManager(RiskConfig.spyday()))
+    cfg = RiskConfig.spyday(max_position_dollars=cap)
+    return OrderGateway("spyday", AssetClass.STOCK, PaperBroker(), j, 100_000.0, RiskManager(cfg))
 
 
 def test_long_only_profiles_still_block_shorts():
@@ -55,6 +56,15 @@ def test_short_sized_from_250_dollars_and_stop_must_be_above():
     assert not bad.approved and any("above entry" in r for r in bad.reasons)
     short_target = g.check(spy_sig(target=599.5), et(10, 0))
     assert not short_target.approved and any("below 1R" in r for r in short_target.reasons)
+
+
+def test_default_cap_is_200k_so_tight_stops_risk_the_full_250():
+    assert RiskConfig.spyday().max_position_dollars == 200_000
+    g = spy_gw(cap=RiskConfig.spyday().max_position_dollars)
+    d = g.check(spy_sig(entry=600.0, stop=600.75, target=598.5), et(10, 0))
+    assert d.approved and d.plan.quantity == 333 and d.plan.risk_dollars == pytest.approx(249.75)
+    tight = g.check(spy_sig(entry=600.0, stop=600.5, target=599.0), et(10, 0))
+    assert tight.plan.quantity == 333   # 500 shares would be $300k: capped at $200k
 
 
 def test_position_capped_at_100k_without_leverage():

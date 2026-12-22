@@ -74,7 +74,7 @@ class RiskConfig:
 
     @classmethod
     def spyday(cls, **overrides) -> "RiskConfig":
-        """SPY day trader (paper): longs and shorts, $250 risk a trade, at most 3 trades a day,
+        """SPY day trader (paper): longs and shorts, $250 risk a trade (positions up to $200k), at most 3 trades a day,
         one position at a time, done for the day at +$500 or -$500. No partials, no trailing:
         one target and a time stop, chosen by the backtest (tradebot.research.daytrade)."""
         base = dict(
@@ -83,7 +83,8 @@ class RiskConfig:
             risk_dollars=250.0,
             daily_goal_dollars=500.0,
             daily_loss_dollars=500.0,
-            max_position_dollars=100_000.0,   # no leverage beyond the $100k paper account
+            max_position_dollars=200_000.0,   # up to 2x the $100k paper account, so tight SPY stops can
+                                              # still risk the full $250 (the stop caps the loss)
             max_position_pct={AssetClass.STOCK: 1e9, AssetClass.CRYPTO: 0.0},
             max_open_positions=1,
             max_trades_per_day=3,
