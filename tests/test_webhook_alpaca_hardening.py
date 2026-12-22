@@ -130,6 +130,20 @@ def test_alpaca_works_behind_the_gateway(tmp_path):
     assert d.approved and gw.journal.open_trades()[0]["entry"] == 101.5
 
 
+def test_alpaca_refusing_an_entry_is_a_block_not_a_crash(tmp_path):
+    from tradebot.risk import TrendRiskManager
+
+    def refuse(method, path, body=None):
+        raise RuntimeError("Alpaca POST /v2/orders: HTTP 403 b'potential wash trade detected'")
+    gw = OrderGateway("trend-stock", AssetClass.STOCK, AlpacaPaperBroker(request=refuse, poll_seconds=0),
+                      Journal(tmp_path / "j.db"), 6000, TrendRiskManager())
+    now = datetime(2026, 12, 9, 15, 52, tzinfo=ET)
+    d = gw.submit(Signal("SPY", AssetClass.STOCK, "D: Daily trend", 100.0, 88.0, target_notional=3000), now)
+    assert not d.approved and "wash trade" in d.reasons[0]
+    assert gw.journal.open_trades() == []
+    assert gw.journal.events(limit=1)[0]["kind"] == "block"
+
+
 # ---------------- calendar + rulebook early close ----------------
 def test_nyse_holidays_and_early_closes():
     assert date(2025, 4, 18) in nyse_holidays(2025)            # Good Friday

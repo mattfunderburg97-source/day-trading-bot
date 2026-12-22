@@ -101,8 +101,10 @@ def _trend_runners(j: Journal, alert=None, broker_name: str | None = None):
     """One paper account per market for Setup D, each with its own gateway and limits.
 
     broker: "paper" (local simulation, default) or "alpaca" (Alpaca PAPER account);
-    set TRADEBOT_TREND_BROKER in .env or pass --broker.
+    set TRADEBOT_TREND_BROKER in .env or pass --broker. TRADEBOT_TREND=off runs no trend accounts.
     """
+    if os.environ.get("TRADEBOT_TREND", "on").strip().lower() in ("off", "0", "false", "no"):
+        return []
     broker_name = broker_name or os.environ.get("TRADEBOT_TREND_BROKER", "paper")
     from .trend import DEFAULT_SLEEVES, TrendRunner
     runners = []
@@ -513,10 +515,11 @@ def cmd_daemon(a) -> int:
     sync = None
     from .alpaca import AlpacaClient, AlpacaSync
     if AlpacaClient.configured():
-        alpaca_accounts = [r.gw.account for r in runners if "alpaca" in r.gw.broker.name]
+        alpaca_accounts = [g.account for g in list(day.values()) + [r.gw for r in runners]
+                           if "alpaca" in g.broker.name]
         sync = AlpacaSync(AlpacaClient(), j, alpaca_accounts)
         print(f"Alpaca: stock prices from Alpaca; account check every 5 min "
-              f"(trend orders {'at Alpaca' if alpaca_accounts else 'in the local simulator'})")
+              f"(accounts checked: {', '.join(alpaca_accounts) or 'none'})")
     else:
         print("Alpaca keys not set: stock prices from yfinance (delayed ~15 min), no broker check")
     from .copytrade import CopyTrader

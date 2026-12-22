@@ -19,7 +19,7 @@ import urllib.request
 import uuid
 
 from ..models import Fill, OrderPlan
-from .base import BrokerSafetyError
+from .base import BrokerSafetyError, OrderRejected
 
 PAPER_HOST = "https://paper-api.alpaca.markets"
 
@@ -101,7 +101,10 @@ class AlpacaPaperBroker:
 
     def place_entry(self, plan: OrderPlan) -> Fill:
         sig = plan.signal
-        o = self._market(sig.symbol, "buy", plan.quantity)
+        try:
+            o = self._market(sig.symbol, "buy", plan.quantity)
+        except RuntimeError as e:   # Alpaca said no (wash-trade check, buying power...): nothing bought
+            raise OrderRejected(str(e)) from None
         px, status = self._wait_fill(o, sig.entry)
         if "-" not in sig.symbol:
             self.update_stop(sig.symbol, plan.quantity, sig.stop)

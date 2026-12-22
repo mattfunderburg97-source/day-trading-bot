@@ -13,7 +13,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
-from .brokers.base import Broker, BrokerSafetyError
+from .brokers.base import Broker, BrokerSafetyError, OrderRejected
 from .config import LIVE_TRADING_ENABLED, SWING_SETUPS
 from .indicators import ET
 from .journal import Journal, parse_ts
@@ -106,7 +106,12 @@ class OrderGateway:
         if self.approver is not None and not self.approver(plan):
             self._log("declined", sig.symbol, now, setup=sig.setup)
             return Decision(False, ["not approved by Matthew (no reply = no trade)"], plan)
-        fill = self.broker.place_entry(plan)
+        try:
+            fill = self.broker.place_entry(plan)
+        except OrderRejected as e:   # the broker refused it: record it as blocked and carry on
+            why = f"broker refused the order: {e}"[:300]
+            self._log("block", sig.symbol, now, setup=sig.setup, entry=sig.entry, stop=sig.stop, reasons=[why])
+            return Decision(False, [why], plan)
         exp = now + timedelta(hours=sig.time_stop_hours) if sig.time_stop_hours else None
         swing = sig.setup in SWING_SETUPS
         tid = self.journal.open_trade(

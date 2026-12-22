@@ -143,3 +143,13 @@ def test_health_snapshot_is_safe_from_another_thread(tmp_path):
     t.start()
     t.join()
     assert got[0]["trend_positions"]["trend-crypto"] == ["BTC-USD"]
+
+
+def test_trend_strategy_can_be_switched_off(tmp_path, monkeypatch):
+    from tradebot.cli import _trend_runners
+    from tradebot.journal import Journal
+    j = Journal(tmp_path / "j.db")
+    monkeypatch.setenv("TRADEBOT_TREND", "off")
+    assert _trend_runners(j, broker_name="paper") == []
+    monkeypatch.setenv("TRADEBOT_TREND", "on")
+    assert {r.gw.account for r in _trend_runners(j, broker_name="paper")} == {"trend-crypto", "trend-stock"}
