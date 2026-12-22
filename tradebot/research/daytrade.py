@@ -22,9 +22,8 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 
-from ..indicators import et_date, to_et_hm
 from ..models import Bar
-from ..setups.spy_day import LONG, DayIdea, DayParams, build_context, scan
+from ..setups.spy_day import LONG, DayIdea, DayParams, build_context, et_date, scan, to_et_hm
 
 SLIP = 0.01
 

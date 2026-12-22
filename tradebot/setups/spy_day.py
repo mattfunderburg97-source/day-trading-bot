@@ -17,11 +17,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date
+from functools import lru_cache
 from typing import Sequence
 
 from .. import candles
-from ..indicators import atr, ema, et_date, to_et_hm, vwap
+from ..indicators import atr, ema, vwap
+from ..indicators import et_date as _et_date
+from ..indicators import to_et_hm as _to_et_hm
 from ..models import Bar
+
+# Time-zone conversion is most of the cost when a backtest rebuilds the context every bar.
+et_date = lru_cache(maxsize=250_000)(_et_date)
+to_et_hm = lru_cache(maxsize=250_000)(_to_et_hm)
 
 LONG, SHORT = "BUY", "SELL"
 
@@ -107,7 +114,7 @@ def build_context(bars: Sequence[Bar], daily_closes: Sequence[float] | None = No
     today = [b for b in hist if et_date(b.ts) == day]
     if not today:
         return None
-    vw_today = vwap(today)
+    vw_today = vwap(today, et_date)
     pad = len(hist) - len(today)
     vw_series = [float("nan")] * pad + vw_today
     closes = [b.close for b in hist]
