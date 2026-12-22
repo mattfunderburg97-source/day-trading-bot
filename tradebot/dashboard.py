@@ -94,14 +94,19 @@ def snapshot(day_gateways: dict, runners: list[TrendRunner], closes: dict[str, l
                                               "status", "fees")})
     events = []
     if j:
-        for e in j.events(limit=300):
+        for e in j.db.execute("SELECT * FROM events WHERE kind != 'idea' ORDER BY id DESC LIMIT 300"):
             events.append({"ts": e["ts"], "account": e["account"], "kind": e["kind"], "symbol": e["symbol"],
                            "detail": json.loads(e["detail"] or "{}")})
     positions = open_positions(j, {r.gw.account for r in runners}) if j else []
+    spy = None
+    if j:
+        from .spyday_view import journal_part
+        sgw = day_gateways.get("spyday")
+        spy = journal_part(j, now, sgw.risk.cfg if sgw else None)
     goal = goal_progress(j, now, positions, sleeves) if j else None
     return {
         "mode": mode, "generated": now.isoformat(), "heartbeat": heartbeat or {},
-        "positions": positions, "goal": goal,
+        "positions": positions, "goal": goal, "spyday": spy,
         "accounts": accounts, "sleeves": sleeves, "trades": trades, "events": events,
         "equity": equity_curves(runners), "benchmark": benchmark or [],
         "trend_start": _f(sum(r.gw.base_equity for r in runners)),

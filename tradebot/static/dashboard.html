@@ -127,7 +127,7 @@ details code{font-size:13px}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
 .stats div{background:var(--panel);border-radius:8px;padding:10px 12px}
 .stats b{display:block;font:600 20px "Inter Tight",Inter,sans-serif;font-variant-numeric:tabular-nums}
-.stats span{font-size:13px;color:var(--mute)}
+.stats>div>span{font-size:13px;color:var(--mute)}
 .plist{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:10px}
 .pcard{border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:grid;gap:6px}
 .pcard .t{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
@@ -149,6 +149,27 @@ details code{font-size:13px}
 .lcard .k i{display:inline-block;width:14px;border-top:2px dashed;vertical-align:middle;margin-right:4px}
 .sec{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin:26px 0 12px}
 .sec h2{margin:0}
+/* SPY day trader: why this trade */
+.spychart{position:relative;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 10px 4px}
+#spyChart{height:380px}
+#spyTip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:12px;padding:6px 9px;border-radius:6px;white-space:nowrap;display:none;z-index:2;font-variant-numeric:tabular-nums}
+.ideas{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:10px;align-items:start}
+.idea{border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:grid;gap:8px;align-content:start;cursor:pointer;text-align:left;background:var(--bg);color:var(--ink);font:inherit}
+.idea[aria-pressed=true]{border-color:var(--s1);border-width:2px;padding:11px 13px}
+.idea .t{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline}
+.idea .t b{font:600 17px "Inter Tight",Inter,sans-serif}
+.tag{font:600 12px Inter,sans-serif;padding:2px 8px;border-radius:99px;white-space:nowrap}
+.tag.long{background:color-mix(in srgb,var(--ok) 18%,transparent);color:var(--ok)}
+.tag.short{background:color-mix(in srgb,var(--alarm) 16%,transparent);color:var(--alarm)}
+.tag.taken{background:var(--ok);color:#fff}.tag.skip{background:var(--panel);color:var(--mute)}.tag.gate{background:var(--warnbg);color:var(--warn)}
+.idea .lv{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums}
+.idea ul{list-style:none;margin:0;padding:0;font-size:14px;display:grid;gap:3px}
+.idea li{display:grid;grid-template-columns:1.3em minmax(0,1fr);column-gap:4px}
+.idea li>span{grid-column:2}
+.idea li small{grid-column:2;color:var(--mute);font-size:12px;margin-top:-2px}
+.idea li.c-no::before{content:"✗";color:var(--alarm);font-weight:700}.idea li.c-ok::before{content:"✓";color:var(--ok);font-weight:700}
+.idea li.c-ok>span{color:var(--mute)}
+.idea .gate{font-size:13px;margin:0;padding:6px 10px;border-radius:6px;background:var(--warnbg)}
 /* phones */
 @media(max-width:600px){
   body{font-size:15px}
@@ -191,6 +212,7 @@ details code{font-size:13px}
   <button role="tab" id="t-log" aria-controls="log">Log<kbd>5</kbd></button>
   <button role="tab" id="t-controls" aria-controls="controls">Controls<kbd>6</kbd></button>
   <button role="tab" id="t-charts" aria-controls="charts">Charts<kbd>7</kbd></button>
+  <button role="tab" id="t-spy" aria-controls="spy">SPY trader<kbd>8</kbd></button>
 </div></nav>
 
 <main>
@@ -246,6 +268,31 @@ details code{font-size:13px}
   <p class="legend">Use the Indicators button in the chart to add moving averages, VWAP or RSI, and the search box to change the symbol. This is TradingView's own chart: the bot's trades are on the Overview tab.</p>
 </div></div></section>
 
+<section role="tabpanel" id="spy" aria-labelledby="t-spy" hidden><div class="band"><div class="wrap">
+  <div class="sec" style="margin-top:0"><h2>SPY day trader</h2><span class="sub" id="spyNote">longs and shorts on SPY, paper only</span></div>
+  <div class="stats" id="spyStats"></div>
+  <div class="sec"><h2>Today's chart</h2><span class="sub" id="spyChartNote">5-minute candles</span></div>
+  <div class="spychart">
+    <p class="legend"><span><i style="background:var(--s1)"></i>VWAP</span><span><i style="background:#b46be0"></i>9 EMA</span><span><i style="background:var(--s2)"></i>20 EMA</span><span><i style="background:var(--mute)"></i>opening range / prior-day high &amp; low (dashed)</span><span>▲ long entry ▼ short entry ✕ exit</span></p>
+    <svg id="spyChart" role="img" aria-label="SPY 5-minute candles today with VWAP, moving averages and the bot's entries"></svg>
+    <div id="spyTip"></div>
+  </div>
+  <div class="sec"><h2>Why (and why not)</h2><span class="sub">Every setup the bot looked at today, newest first. Tap one to see its entry, stop and target on the chart.</span></div>
+  <div class="filters" id="spyFilters">
+    <button type="button" data-f="all" aria-pressed="true">All</button>
+    <button type="button" data-f="taken" aria-pressed="false">Taken</button>
+    <button type="button" data-f="skip" aria-pressed="false">Skipped</button>
+  </div>
+  <div class="ideas" id="spyIdeas"><p class="empty">No setups looked at yet today.</p></div>
+  <details style="margin-top:20px"><summary>How the SPY trader decides</summary>
+  <p><b>A, opening-range breakout:</b> the first 5-minute close above (long) or below (short) the 9:30–9:45 range, before 11:00, with a strong candle and above-average volume.
+  <b>B, VWAP pullback:</b> 30 minutes trending on one side of VWAP and the 20 EMA, a pullback that touches them, then a confirming candle back in the trend's direction.
+  <b>C, level reversal:</b> price touches the prior day's high or low (or the opening range after 10:30) and prints a reversal candle (engulfing, hammer or shooting star).
+  Every trade also needs: entries 9:45–15:30 ET, SPY on the right side of VWAP, SPY's daily trend agreeing (above its 20-day average for longs, below for shorts), and a stop that is neither inside the noise nor too wide.
+  Then the risk limits: $250 risk, one position, at most 3 trades a day, done for the day at +$500 or −$500, everything closed by 15:55.</p>
+  </details>
+</div></div></section>
+
 <section role="tabpanel" id="accounts" aria-labelledby="t-accounts" hidden><div class="band"><div class="wrap">
   <h2>Accounts and limits</h2>
   <div class="accts" id="accts"></div>
@@ -292,7 +339,7 @@ details code{font-size:13px}
     <div class="card">
       <label class="switch"><input type="checkbox" id="keysOn"> Keyboard shortcuts</label>
       <dl class="keys">
-        <dt><kbd>1</kbd>–<kbd>7</kbd></dt><dd>switch tabs</dd>
+        <dt><kbd>1</kbd>–<kbd>8</kbd></dt><dd>switch tabs</dd>
         <dt><kbd>P</kbd></dt><dd>pause (asks first)</dd>
         <dt><kbd>R</kbd></dt><dd>resume (asks first)</dd>
         <dt><kbd>K</kbd></dt><dd>kill switch (asks first)</dd>
@@ -352,7 +399,7 @@ const isLive = () => S && S.mode === 'live';
 function toast(msg, ms = 3500) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', ms); }
 
 // ---------- tabs ----------
-const TABS = ['overview', 'markets', 'accounts', 'trades', 'log', 'controls', 'charts'];
+const TABS = ['overview', 'markets', 'accounts', 'trades', 'log', 'controls', 'charts', 'spy'];
 function tab(name, focus) {
   if (!TABS.includes(name)) name = 'overview';
   for (const t of TABS) {
@@ -364,6 +411,7 @@ function tab(name, focus) {
   if (name === 'overview') draw();
   if (name === 'markets') drawMarkets();
   if (name === 'charts') drawTV();
+  if (name === 'spy') { renderSpy(); pollSpy(); }
 }
 $('tabs').addEventListener('click', e => { const b = e.target.closest('[role=tab]'); if (b) tab(b.id.slice(2)); });
 $('tabs').addEventListener('keydown', e => {
@@ -407,7 +455,7 @@ function eventText(e) {
   const d = e.detail || {};
   switch (e.kind) {
     case 'trend_decision': return `${e.symbol}: target ${Math.round((d.target ?? 0)*100)}%, held ${Math.round((d.held ?? 0)*100)}% at ${px(d.price)}${d.actions && d.actions.length ? '. Traded.' : '. No change.'}`;
-    case 'entry': return `${e.symbol}: bought ${d.qty} @ ${px(d.price)}`;
+    case 'entry': return `${e.symbol}: ${e.account === 'spyday' && d.side === 'SELL' ? 'sold short' : 'bought'} ${d.qty} @ ${px(d.price)}`;
     case 'scale_in': return `${e.symbol}: added ${d.qty} @ ${px(d.price)}`;
     case 'reduce': return `${e.symbol}: trimmed ${d.qty} @ ${px(d.price)}`;
     case 'exit': return `${e.symbol}: sold ${d.qty} @ ${px(d.price)} (${d.reason})`;
@@ -517,6 +565,7 @@ function render(s) {
 
   renderLog();
   renderControls();
+  if (!$('spy').hidden) { renderSpy(); drawSpy(); }
   if (!$('overview').hidden) draw();
   if (!$('markets').hidden) drawMarkets();
 }
@@ -744,7 +793,7 @@ document.addEventListener('keydown', e => {
   if (!$('keysOn').checked || e.ctrlKey || e.metaKey || e.altKey || dlg.open) return;
   if (e.target.closest('input,textarea,select')) return;
   const k = e.key.toLowerCase();
-  if (k >= '1' && k <= '7') { tab(TABS[+k - 1], true); }
+  if (k >= '1' && k <= '8') { tab(TABS[+k - 1], true); }
   else if (k === 'p') ask('pause');
   else if (k === 'r') ask('resume');
   else if (k === 'k') ask('kill');
@@ -894,9 +943,117 @@ function drawLive() {
 new ResizeObserver(() => drawLive()).observe($('live'));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { poll(); pollLive(); } });
 
+// ---------- SPY day trader: why this trade (GET /api/spyday + snapshot.spyday) ----------
+let SPY = null, spyPick = null, spyFilter = 'all';
+const etTime = sec => new Date(sec * 1000).toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York'});
+const isoSec = s => s ? Math.floor(new Date(s).getTime() / 1000) : null;
+async function pollSpy() {
+  if (embedded || document.hidden || $('spy').hidden) return;
+  try {
+    const r = await fetch('/api/spyday', {cache: 'no-store'});
+    if (!r.ok) { $('spyChartNote').textContent = `chart: HTTP ${r.status}`; return; }
+    SPY = await r.json(); drawSpy();
+  } catch (e) { $('spyChartNote').textContent = 'chart: cannot reach the bot'; }
+}
+function spyIdeas() { return (S && S.spyday && S.spyday.ideas) || []; }
+function ideaState(i) {
+  if (!i.passed) return ['skip', 'Skipped'];
+  if (i.risk_gate && !i.risk_gate.approved) return ['gate', 'Blocked by limits'];
+  return ['taken', 'Taken'];
+}
+function renderSpy() {
+  const sd = (S && S.spyday) || null;
+  const lim = sd && sd.limits;
+  const tr = sd ? sd.trades_today : 0, pnl = sd ? sd.pnl_today : 0;
+  const open = sd ? sd.trades.find(t => t.status === 'open') : null;
+  let status = 'Watching';
+  if (lim && pnl >= lim.goal) status = 'Goal hit: done for today';
+  else if (lim && pnl <= -lim.loss) status = 'Loss limit: done for today';
+  else if (lim && tr >= lim.max_trades) status = 'Max trades: done for today';
+  else if (open) status = `In a ${open.side === 'SELL' ? 'short' : 'long'} (${open.setup})`;
+  if (S && S.paused) status = 'Paused';
+  $('spyStats').innerHTML = [
+    [status, 'status'],
+    [`${tr}${lim ? ' / ' + lim.max_trades : ''}`, 'trades today'],
+    [`<span class="${pnl > 0 ? 'pos' : pnl < 0 ? 'neg' : ''}">${money(pnl, 2)}</span>`, lim ? `today (stop at +${money(lim.goal)} / −${money(lim.loss)})` : 'P&L today'],
+    [SPY && SPY.daily_trend ? (SPY.daily_trend === 'up' ? 'Up: longs only' : 'Down: shorts only') : '–', 'daily trend (vs 20-day avg)'],
+    [lim ? money(lim.risk) : '–', 'risk per trade'],
+  ].map(([b, s]) => `<div><b>${b}</b><span>${esc(s)}</span></div>`).join('');
+  $('spyNote').textContent = sd && lim ? 'longs and shorts on SPY, paper only' : 'The SPY autopilot is not running yet (add "spyday" to TRADEBOT_AUTOPILOTS).';
+  const ideas = spyIdeas().filter(i => spyFilter === 'all' || (spyFilter === 'taken' ? ideaState(i)[0] !== 'skip' : ideaState(i)[0] === 'skip'));
+  const box = $('spyIdeas');
+  if (!ideas.length) { box.innerHTML = `<p class="empty">${spyIdeas().length ? 'None in this filter.' : 'No setups looked at yet today. The bot checks every 5-minute bar from 9:45 to 15:30 ET.'}</p>`; return; }
+  box.innerHTML = ideas.map((i, n) => {
+    const [cls, label] = ideaState(i), k = i.bar + i.setup + i.side;
+    const checks = (i.checks || []).slice().sort((a, b) => (a.ok === b.ok ? 0 : a.ok ? 1 : -1));
+    const gate = i.risk_gate && !i.risk_gate.approved ? `<p class="gate">Rules passed, but the limits said no: ${esc(i.risk_gate.reasons.join('; '))}</p>` : '';
+    return `<button type="button" class="idea" data-k="${esc(k)}" aria-pressed="${spyPick === k}">
+      <div class="t"><b>${esc(i.setup)}</b><span class="tag ${i.side === 'SELL' ? 'short' : 'long'}">${i.side === 'SELL' ? 'SHORT' : 'LONG'}</span><span class="tag ${cls}">${label}</span><small style="color:var(--mute)">${i.bar ? etTime(isoSec(i.bar) + 300) + ' ET' : ''}</small></div>
+      <div class="lv"><span>entry ${px(i.entry)}</span><span>stop ${px(i.stop)}</span><span>target ${px(i.target)}</span>${i.candle && i.candle !== 'n/a' ? `<span>candle: ${esc(i.candle)}</span>` : ''}</div>
+      ${gate}<ul>${checks.map(c => `<li class="${c.ok ? 'c-ok' : 'c-no'}"><span>${esc(c.rule)}</span>${c.detail ? `<small>${esc(c.detail)}</small>` : ''}</li>`).join('')}</ul></button>`;
+  }).join('');
+}
+$('spyIdeas').addEventListener('click', e => { const b = e.target.closest('.idea'); if (!b) return; spyPick = spyPick === b.dataset.k ? null : b.dataset.k; renderSpy(); drawSpy(); });
+$('spyFilters').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return; spyFilter = b.dataset.f;
+  for (const x of $('spyFilters').children) x.setAttribute('aria-pressed', x === b); renderSpy();
+});
+function drawSpy() {
+  const svg = $('spyChart'); if (!svg || $('spy').hidden) return;
+  const d = SPY || {bars: []}, bars = d.bars || [];
+  const W = svg.clientWidth || 700, H = 380, L = 62, R = 10, T = 10, B = 22;
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  if (!bars.length) { svg.innerHTML = `<text x="${W/2}" y="${H/2}" text-anchor="middle" fill="var(--mute)" font-size="14">${esc(d.error || 'Waiting for SPY bars…')}</text>`; return; }
+  const trades = (S && S.spyday && S.spyday.trades) || [];
+  const pick = spyIdeas().find(i => i.bar + i.setup + i.side === spyPick);
+  const lv = [['opening range high', d.or_high], ['opening range low', d.or_low], ['prior-day high', d.prev_high], ['prior-day low', d.prev_low]].filter(x => x[1] != null);
+  const vals = bars.flatMap(b => [b[2], b[3]]).concat(d.vwap.filter(v => v != null));
+  const open = trades.find(t => t.status === 'open');
+  const extra = [...(pick ? [pick.entry, pick.stop, pick.target] : []), ...(open ? [open.stop, open.target2] : [])].filter(v => v != null);
+  let lo = Math.min(...vals, ...extra), hi = Math.max(...vals, ...extra);
+  for (const [, v] of lv) if (v > lo - (hi - lo) * 0.25 && v < hi + (hi - lo) * 0.25) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  const pad = (hi - lo) * 0.05 || 0.5; lo -= pad; hi += pad;
+  const n = Math.max(bars.length, 78), step = (W - L - R) / n, cw = Math.max(1.5, step * 0.62);
+  const x = i => L + step * (i + 0.5), y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const idxOf = sec => { let k = bars.findIndex(b => b[0] >= sec); return k < 0 ? bars.length - 1 : k; };
+  let g = yAxis(lo, hi, y, L, W - R, v => '$' + v.toFixed(2));
+  const every = W < 520 ? 24 : 12;
+  for (let i = 0; i < bars.length; i += every) g += `<text x="${x(i).toFixed(1)}" y="${H - 5}" font-size="11" fill="var(--mute)" text-anchor="middle">${etTime(bars[i][0])}</text>`;
+  if (d.or_high != null) { const k = Math.min(2, bars.length - 1); g += `<rect x="${(x(0) - step/2).toFixed(1)}" width="${(step * (k + 1)).toFixed(1)}" y="${y(d.or_high).toFixed(1)}" height="${Math.max(1, y(d.or_low) - y(d.or_high)).toFixed(1)}" fill="var(--mute)" opacity=".15"/>`; }
+  for (const [name, v] of lv) if (v >= lo && v <= hi) g += `<line x1="${L}" x2="${W-R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="var(--mute)" stroke-dasharray="4 4" stroke-width="1"/><text x="${W-R-2}" y="${(y(v) - 3).toFixed(1)}" font-size="10" fill="var(--mute)" text-anchor="end">${name}</text>`;
+  if (pick) { const k = idxOf(isoSec(pick.bar)); g += `<rect x="${(x(k) - step/2).toFixed(1)}" width="${step.toFixed(1)}" y="${T}" height="${H - T - B}" fill="var(--s1)" opacity=".12"/>`; }
+  bars.forEach((b, i) => {
+    const up = b[4] >= b[1], c = up ? 'var(--ok)' : 'var(--alarm)';
+    g += `<line x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="${y(b[2]).toFixed(1)}" y2="${y(b[3]).toFixed(1)}" stroke="${c}" stroke-width="1"/>`;
+    const top = y(Math.max(b[1], b[4])), h = Math.max(1, Math.abs(y(b[1]) - y(b[4])));
+    g += `<rect x="${(x(i) - cw/2).toFixed(1)}" y="${top.toFixed(1)}" width="${cw.toFixed(1)}" height="${h.toFixed(1)}" fill="${c}"/>`;
+  });
+  const path = (arr, color, w) => { let p = '', on = false; arr.forEach((v, i) => { if (v == null) { on = false; return; } p += (on ? 'L' : 'M') + x(i).toFixed(1) + ',' + y(v).toFixed(1); on = true; }); return p ? `<path d="${p}" fill="none" stroke="${color}" stroke-width="${w}"/>` : ''; };
+  g += path(d.vwap, 'var(--s1)', 2) + path(d.ema9, '#b46be0', 1.5) + path(d.ema20, 'var(--s2)', 1.5);
+  const hl = (v, c, label) => v == null ? '' : `<line x1="${L}" x2="${W-R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="${c}" stroke-width="1.5" stroke-dasharray="6 3"/><text x="${L + 4}" y="${(y(v) - 3).toFixed(1)}" font-size="11" fill="${c}">${label} ${v.toFixed(2)}</text>`;
+  if (pick) g += hl(pick.entry, 'var(--ink)', 'entry') + hl(pick.stop, 'var(--alarm)', 'stop') + hl(pick.target, 'var(--ok)', 'target');
+  else if (open) g += hl(open.entry, 'var(--ink)', 'entry') + hl(open.stop, 'var(--alarm)', 'stop') + hl(open.target2, 'var(--ok)', 'target');
+  for (const t of trades) {
+    const k = idxOf(isoSec(t.opened_at) - 300), short = t.side === 'SELL', yy = y(t.entry);
+    g += short ? `<path d="M${x(k) - 8},${yy - 16} h16 l-8,12 z" fill="var(--alarm)" stroke="var(--bg)" stroke-width="1.5"/>` : `<path d="M${x(k) - 8},${yy + 16} h16 l-8,-12 z" fill="var(--ok)" stroke="var(--bg)" stroke-width="1.5"/>`;
+    if (t.closed_at && t.exit_price != null) { const k2 = idxOf(isoSec(t.closed_at) - 300), y2 = y(t.exit_price); g += `<path d="M${x(k2)-5},${y2-5} l10,10 M${x(k2)+5},${y2-5} l-10,10" stroke="var(--ink)" stroke-width="2"/>`; }
+  }
+  svg.innerHTML = g;
+  svg.onmousemove = ev => {
+    const r = svg.getBoundingClientRect(), i = Math.floor(((ev.clientX - r.left) * W / r.width - L) / step);
+    const b = bars[i], tip = $('spyTip'); if (!b) { tip.style.display = 'none'; return; }
+    tip.innerHTML = `<strong>${etTime(b[0])} ET</strong><br>O ${b[1].toFixed(2)} H ${b[2].toFixed(2)} L ${b[3].toFixed(2)} C ${b[4].toFixed(2)}<br>VWAP ${d.vwap[i] != null ? d.vwap[i].toFixed(2) : '–'} · 9 EMA ${d.ema9[i] != null ? d.ema9[i].toFixed(2) : '–'} · 20 EMA ${d.ema20[i] != null ? d.ema20[i].toFixed(2) : '–'}`;
+    tip.style.display = 'block'; tip.style.left = Math.min(ev.clientX - r.left + 14, r.width - 230) + 'px'; tip.style.top = '14px';
+  };
+  svg.onmouseleave = () => { $('spyTip').style.display = 'none'; };
+  const last = bars[bars.length - 1];
+  $('spyChartNote').textContent = `${d.day || ''} · last bar ${etTime(last[0] + 300)} ET · SPY ${last[4].toFixed(2)}${d.error ? ' · ' + d.error : ''}`;
+}
+new ResizeObserver(() => drawSpy()).observe($('spyChart'));
+
 tab(location.hash.slice(1));
 if (embedded) { render(embedded); $('live').innerHTML = '<p class="empty">Live charts show in the running dashboard.</p>'; }
-else { poll(); pollLive(); setInterval(poll, 15000); setInterval(pollLive, 15000); }
+else { poll(); pollLive(); setInterval(poll, 15000); setInterval(pollLive, 15000); setInterval(pollSpy, 15000); }
 if (store.get('voice', false) && Rec) setVoice(true);
 
 }

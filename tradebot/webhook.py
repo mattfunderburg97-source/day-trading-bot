@@ -149,7 +149,7 @@ class WebhookServer:
                  status_fn: Callable[[], dict], log_fn: Callable[[str], None] = print,
                  max_per_minute: int = 30, state_fn: Callable[[], dict] | None = None,
                  page_fn: Callable[[], str] | None = None, commands: queue.Queue | None = None,
-                 live_fn: Callable[[], dict] | None = None):
+                 live_fn: Callable[[], dict] | None = None, spy_fn: Callable[[], dict] | None = None):
         gate = Gate(max_per_minute)
 
         class Handler(BaseHTTPRequestHandler):
@@ -172,6 +172,11 @@ class WebhookServer:
                     return self._send(200, page_fn(), "text/html; charset=utf-8")
                 if self.path == "/api/state" and state_fn is not None:
                     return self._send(200, state_fn())
+                if self.path == "/api/spyday" and spy_fn is not None:   # read-only SPY chart + indicator lines
+                    try:
+                        return self._send(200, spy_fn())
+                    except Exception as e:
+                        return self._send(503, {"error": f"SPY chart unavailable: {e}"[:200]})
                 if self.path == "/api/live" and live_fn is not None:   # read-only prices
                     try:
                         return self._send(200, live_fn())

@@ -213,3 +213,55 @@ def test_autopilot_logs_ideas_and_opens_a_short(monkeypatch):
     kinds = [e["kind"] for e in g.journal.events("spyday")]
     assert "idea" in kinds and "entry" in kinds
     assert trader.step(upto[-1].ts + timedelta(minutes=5), bars=upto) == []   # same bar: nothing new
+
+
+# --- dashboard view + pause --------------------------------------------------
+def test_dashboard_pause_blocks_autopilot_entries_but_not_exits():
+    g = spy_gw()
+    t0 = et(10, 0)
+    g.submit(spy_sig(), t0)
+    g.journal.log_event("daemon", "pause", None, {"reason": "phone"}, ts=t0)
+    d = g.check(spy_sig(side="BUY", entry=600, stop=599, target=602), t0 + timedelta(minutes=5))
+    assert not d.approved and "paused from the dashboard" in d.reasons[0]
+    acts = g.on_bar("SPY", bar(t0, 600, 601.2, 599.9, 601.0), t0 + timedelta(minutes=5))
+    assert any("stop" in a for a in acts)        # stops still watched while paused
+    g.journal.log_event("daemon", "resume", None, {"reason": "back"}, ts=t0 + timedelta(minutes=6))
+    assert g.check(spy_sig(), t0 + timedelta(minutes=7)).approved
+
+
+def test_view_lists_todays_ideas_once_with_the_risk_gate_answer(monkeypatch):
+    from tradebot.spyday_view import SpyChart, journal_part
+    monkeypatch.delenv("SPYDAY_TIME_STOP_MIN", raising=False)
+    g = spy_gw()
+    closes = DailyCloses(fetch=lambda: [(date(2026, 11, d), 610.0) for d in range(1, 20)] + [(date(2026, 12, 7), 590.0)])
+    trader = SpyDayTrader(g, closes=closes, log=lambda *_: None)
+    bars = downtrend_with_pullback()
+    now = bars[99].ts + timedelta(minutes=5)
+    trader.step(now, bars=bars[:100])
+    trader._last_bar = None
+    trader.step(now, bars=bars[:100])            # same bar logged twice: shown once
+    part = journal_part(g.journal, now, g.risk.cfg)
+    taken = [i for i in part["ideas"] if i["passed"]]
+    assert len(taken) == 1 and taken[0]["side"] == "SELL"
+    assert taken[0]["risk_gate"]["approved"] is True
+    assert part["trades_today"] == 1 and part["limits"]["max_trades"] == 3
+    assert {c["rule"] for c in taken[0]["checks"]} >= {"confirming candle", "pullback tagged VWAP / 20 EMA"}
+
+    chart = SpyChart(bars_fn=lambda: bars[:100], closes=closes, clock=lambda: now.timestamp()).get()
+    assert len(chart["bars"]) == 22 and len(chart["vwap"]) == 22 and len(chart["ema20"]) == 22
+    assert chart["prev_high"] and chart["or_low"] and chart["daily_trend"] == "down"
+
+
+def test_server_serves_the_spy_chart_route():
+    import json as _json
+    import queue
+    import urllib.request
+    from tradebot.webhook import WebhookServer
+    srv = WebhookServer("127.0.0.1", 0, "x" * 20, queue.Queue(), lambda: {"ok": True},
+                        spy_fn=lambda: {"bars": [[1, 2, 3, 1, 2, 10]]})
+    srv.start()
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{srv.port}/api/spyday", timeout=5) as r:
+            assert _json.loads(r.read())["bars"][0][5] == 10
+    finally:
+        srv.stop()

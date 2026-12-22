@@ -98,9 +98,24 @@ class OrderGateway:
         self.journal.log_event(self.account, kind, symbol, detail, ts=now)
 
     # --- entries ---------------------------------------------------------------
+    def paused(self) -> str | None:
+        """The dashboard's Pause (stored by the daemon in the journal) applies to every gateway,
+        including the autopilots running in their own processes."""
+        for e in self.journal.db.execute(
+                "SELECT kind, detail FROM events WHERE account='daemon' AND kind IN ('pause','resume') "
+                "ORDER BY id DESC LIMIT 1"):
+            if e["kind"] == "pause":
+                return json.loads(e["detail"] or "{}").get("reason") or "paused"
+        return None
+
     def check(self, sig: Signal, now: datetime | None = None) -> Decision:
         now = now or datetime.now(timezone.utc)
-        return self.risk.evaluate(sig, self.state(now), now)
+        d = self.risk.evaluate(sig, self.state(now), now)
+        why = self.paused()
+        if why:
+            return Decision(False, [f"paused from the dashboard ({why}); stops are still watched"]
+                            + ([] if d.approved else d.reasons))
+        return d
 
     def submit(self, sig: Signal, now: datetime | None = None, who: str | None = None) -> Decision:
         now = now or datetime.now(timezone.utc)

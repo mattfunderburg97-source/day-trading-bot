@@ -541,7 +541,19 @@ def cmd_daemon(a) -> int:
         gw = _gateway(asset, None, True, j)
         gw.alert = lambda text: notifier.send(text, key=None)
         day[asset] = gw
-    runners = _trend_runners(j, alert=lambda text: notifier.send(text, key=None), broker_name=a.broker)
+    if os.environ.get("TRADEBOT_TREND", "1").strip() == "0":
+        runners = []
+        print("trend strategy off (TRADEBOT_TREND=0)")
+    else:
+        runners = _trend_runners(j, alert=lambda text: notifier.send(text, key=None), broker_name=a.broker)
+    if "spyday" in os.environ.get("TRADEBOT_AUTOPILOTS", ""):
+        # the SPY autopilot runs in its own process; this gateway lets the dashboard show its limits
+        # and lets the dashboard kill switch reach it
+        from .config import RiskConfig
+        sgw = _gateway(AssetClass.STOCK, None, True, j, account="spyday", risk_cfg=RiskConfig.spyday())
+        sgw.base_equity = env_float("SPYDAY_EQUITY", 100_000)
+        sgw.alert = lambda text: notifier.send(text, key=None)
+        day["spyday"] = sgw
     sync = None
     from .alpaca import AlpacaClient, AlpacaSync
     if AlpacaClient.configured():
@@ -572,10 +584,12 @@ def cmd_daemon(a) -> int:
         from .dashboard import page_html
         page = page_html()
         from .live import LiveCharts
+        from .spyday_view import SpyChart
         live = LiveCharts(crypto_coins,
                           lambda: [p["symbol"] for p in (d.dashboard_state() or {}).get("positions") or []])
         server = WebhookServer(a.host, a.port, secret, alerts, d.snapshot, state_fn=d.dashboard_state,
-                               page_fn=lambda: page, commands=d.commands, live_fn=live.get)
+                               page_fn=lambda: page, commands=d.commands, live_fn=live.get,
+                               spy_fn=SpyChart().get)
         server.start()
         print(f"dashboard: http://{a.host}:{server.port}/   webhook: http://{a.host}:{server.port}/webhook")
     public = None
