@@ -57,7 +57,7 @@ class DailyBars:
 
 class SpySwingTrader:
     def __init__(self, gw, bars_fn=spy_bars, daily: DailyBars | None = None, params: SwingParams = SwingParams(),
-                 log=print):
+                 log=print, news=None):
         self.gw = gw
         self.bars_fn = bars_fn
         self.daily = daily or DailyBars()
@@ -65,6 +65,10 @@ class SpySwingTrader:
         self.log = log
         self._last_bar = None
         self._decided: date | None = None
+        if news is None:
+            from .news import News
+            news = News()
+        self.news = news   # context only: shown with each decision, never blocks a trade
 
     def describe(self) -> str:
         p = self.p
@@ -98,15 +102,17 @@ class SpySwingTrader:
         self._decided = today
         closes, highs, lows, dates = self.daily.before(today)
         price = last.close
+        news = self.news.summary(SYMBOL, now)
 
         for t in self._open():
             held = sum(1 for d in dates if d >= parse_ts(t["opened_at"]).astimezone(ET).date()) 
             why = exit_reason(closes, price, held, self.p)
             self.gw._log("idea", SYMBOL, now, setup=SETUP, side="SELL-TO-CLOSE", entry=price, stop=t["stop"],
-                         passed=bool(why), checks=[{"rule": "exit rule", "ok": bool(why),
+                         passed=bool(why), news=news, checks=[{"rule": "exit rule", "ok": bool(why),
                                                     "detail": why or f"held {held} day(s), still below the 5-day average"}])
             if why:
                 out.append(self.gw.reduce(t["id"], t["remaining_qty"], price, f"RSI(2) exit: {why}", now))
+                self.gw._notify(news)
             else:
                 out.append(f"#{t['id']} SPY: holding (day {held}), no exit signal today")
             return out
@@ -116,7 +122,7 @@ class SpySwingTrader:
             out.append(f"not enough daily history ({len(closes)} days) to check the RSI(2) rule")
             return out
         self.gw._log("idea", SYMBOL, now, setup=SETUP, side="BUY", entry=idea.entry, stop=idea.stop,
-                     passed=idea.passed, checks=[asdict(c) for c in idea.checks])
+                     passed=idea.passed, news=news, checks=[asdict(c) for c in idea.checks])
         if not idea.passed:
             out.append(f"{now.astimezone(ET):%H:%M} RSI(2): no trade today ({idea.reason()})")
             return out
@@ -124,5 +130,7 @@ class SpySwingTrader:
                      ts=last.ts, reason=idea.reason()[:900],
                      time_stop_hours=None)
         d = self.gw.submit(sig, now)
+        if d.approved:
+            self.gw._notify(news)
         out.append(f"{SETUP} BUY {idea.entry:.2f} safety stop {idea.stop:.2f}: {d}")
         return out

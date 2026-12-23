@@ -13,6 +13,11 @@ from tradebot.spyswing import DailyBars, SpySwingTrader
 UTC = timezone.utc
 
 
+class NoNews:
+    def summary(self, *_a, **_k):
+        return "news: none (test)"
+
+
 def ts(day: int, h: int, m: int) -> datetime:          # December 2026, ET = UTC-5
     return datetime(2026, 12, day, h + 5, m, tzinfo=UTC)
 
@@ -48,7 +53,7 @@ def test_rules():
 def test_autopilot_buys_near_the_close_holds_overnight_and_sells_on_the_bounce():
     g = gw()
     rows = history()
-    t = SpySwingTrader(g, daily=DailyBars(fetch=lambda: rows), log=lambda *_: None)
+    t = SpySwingTrader(g, daily=DailyBars(fetch=lambda: rows), log=lambda *_: None, news=NoNews())
     # 15:45 bar: too early, nothing happens
     assert not t.step(ts(21, 15, 50), [bar(ts(21, 15, 45), 586, 587, 585, 586)])
     out = t.step(ts(21, 15, 55), [bar(ts(21, 15, 50), 586, 586, 584, 585)])
@@ -65,7 +70,7 @@ def test_autopilot_buys_near_the_close_holds_overnight_and_sells_on_the_bounce()
 
 def test_safety_stop_and_risk_window():
     g = gw()
-    t = SpySwingTrader(g, daily=DailyBars(fetch=lambda: history()), log=lambda *_: None)
+    t = SpySwingTrader(g, daily=DailyBars(fetch=lambda: history()), log=lambda *_: None, news=NoNews())
     t.step(ts(21, 15, 55), [bar(ts(21, 15, 50), 586, 586, 584, 585)])
     stop = g.journal.open_trades("spyswing")[0]["stop"]
     t.step(ts(22, 11, 5), [bar(ts(22, 11, 0), stop + 1, stop + 1, stop - 1, stop)])
@@ -74,3 +79,35 @@ def test_safety_stop_and_risk_window():
     from tradebot.models import Signal
     d = g.check(Signal("SPY", AssetClass.STOCK, "S: RSI(2) pullback", 585.0, 560.0), ts(23, 11, 0))
     assert not d.approved and any("15:50" in r for r in d.reasons)
+
+
+def test_news_is_context_only_and_never_raises():
+    from tradebot.news import News
+    now = datetime(2026, 12, 22, 20, 0, tzinfo=UTC)
+    raw = [{"providerPublishTime": int((now - timedelta(hours=1)).timestamp()), "publisher": "Wire",
+            "title": "Stocks slip as PCE inflation data looms"},
+           {"providerPublishTime": int((now - timedelta(hours=3)).timestamp()), "publisher": "Blog",
+            "title": "Five ways to save"},
+           {"providerPublishTime": int((now - timedelta(days=3)).timestamp()), "publisher": "Old", "title": "old"}]
+    n = News(fetch=lambda s, c: raw)
+    hs = n.headlines("SPY", now=now)
+    assert [h.publisher for h in hs] == ["Wire", "Blog"] and hs[0].big_event and not hs[1].big_event
+    assert "1 about market-moving events" in n.summary("SPY", now=now)
+
+    def boom(s, c):
+        raise OSError("offline")
+    assert News(fetch=boom).headlines("SPY", now=now) == []
+    assert "no headlines" in News(fetch=boom).summary("SPY", now=now)
+
+
+def test_trade_alerts_carry_the_news():
+    g = gw()
+    sent = []
+    g.alert = sent.append
+
+    class SomeNews:
+        def summary(self, *_a, **_k):
+            return "news (last 24h, 1 headlines): Fed holds rates"
+    t = SpySwingTrader(g, daily=DailyBars(fetch=lambda: history()), log=lambda *_: None, news=SomeNews())
+    t.step(ts(21, 15, 55), [bar(ts(21, 15, 50), 586, 586, 584, 585)])
+    assert any("bought" in m for m in sent) and any("Fed holds rates" in m for m in sent)
