@@ -111,3 +111,13 @@ def test_trade_alerts_carry_the_news():
     t = SpySwingTrader(g, daily=DailyBars(fetch=lambda: history()), log=lambda *_: None, news=SomeNews())
     t.step(ts(21, 15, 55), [bar(ts(21, 15, 50), 586, 586, 584, 585)])
     assert any("bought" in m for m in sent) and any("Fed holds rates" in m for m in sent)
+
+
+def test_run_forever_launches_the_spy_autopilots():
+    import importlib.util
+    import pathlib
+    path = pathlib.Path(__file__).resolve().parents[1] / "deploy" / "run_forever.py"
+    spec = importlib.util.spec_from_file_location("run_forever", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.autopilot_specs("spyswing | stocks SPY") == [["spyswing"], ["stocks", "SPY"]]

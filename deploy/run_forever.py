@@ -6,6 +6,7 @@ Runs the daemon (dashboard, webhook, trend sleeves) plus any paper autopilots li
 TRADEBOT_AUTOPILOTS in .env, separated by "|", each one `tradebot run ... --auto`:
 
     TRADEBOT_AUTOPILOTS=crypto | stocks SPY QQQ AAPL NVDA TSLA
+    TRADEBOT_AUTOPILOTS=spyswing          (the SPY RSI(2) swing only)
 
 Each process logs to its own file (daemon.log, autopilot-crypto.log, autopilot-stocks.log)
 and is restarted on its own; restarts go to supervisor.log. On Windows every child is tied
@@ -166,10 +167,10 @@ def autopilot_specs(raw: str) -> list[list[str]]:
     specs = []
     for part in raw.split("|"):
         words = part.split()
-        if words and words[0] in ("crypto", "stocks"):
+        if words and words[0] in ("crypto", "stocks", "spyday", "spyswing"):
             specs.append(words)
         elif words:
-            log(f"warning: ignoring autopilot {part.strip()!r} (must start with crypto or stocks)")
+            log(f"warning: ignoring autopilot {part.strip()!r} (must start with crypto, stocks, spyday or spyswing)")
     return specs
 
 
