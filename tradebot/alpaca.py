@@ -78,6 +78,10 @@ class AlpacaClient:
     # --- market data -------------------------------------------------------------
     def stock_daily_closes(self, symbol: str, days: int = 400) -> list[tuple[str, float]]:
         """Split- and dividend-adjusted daily closes as (ET date, close), oldest first."""
+        return [(d, c) for d, _h, _l, c in self.stock_daily_bars(symbol, days)]
+
+    def stock_daily_bars(self, symbol: str, days: int = 400) -> list[tuple[str, float, float, float]]:
+        """Split- and dividend-adjusted daily (ET date, high, low, close), oldest first."""
         start = (datetime.now(timezone.utc) - timedelta(days=days)).date().isoformat()
         params = {"timeframe": "1Day", "start": start, "adjustment": "all", "feed": self.feed, "limit": 10000}
         out, token = [], None
@@ -87,7 +91,7 @@ class AlpacaClient:
             data = self._request(DATA_HOST, f"/v2/stocks/{urllib.parse.quote(symbol)}/bars", params)
             for b in data.get("bars") or []:
                 ts = datetime.fromisoformat(b["t"].replace("Z", "+00:00"))
-                out.append((ts.astimezone(ET).date().isoformat(), float(b["c"])))
+                out.append((ts.astimezone(ET).date().isoformat(), float(b["h"]), float(b["l"]), float(b["c"])))
             token = data.get("next_page_token")
             if not token:
                 break

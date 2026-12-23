@@ -18,7 +18,7 @@ LIVE_TRADING_ENABLED = False
 
 # Setups that hold for days or weeks: no 2R partial, no final target, no end-of-day flatten.
 # They still have a hard stop and obey the kill switch.
-SWING_SETUPS = frozenset({"D: Daily trend"})
+SWING_SETUPS = frozenset({"D: Daily trend", "S: RSI(2) pullback"})
 
 CRYPTO_UNIVERSE = {"BTC-USD", "ETH-USD", "SOL-USD", "BTC-USDC", "ETH-USDC", "SOL-USDC"}
 
@@ -106,6 +106,34 @@ class RiskConfig:
         return cls(**base)
 
     @classmethod
+    def spyswing(cls, **overrides) -> "RiskConfig":
+        """SPY RSI(2) swing (paper): long only, one position, bought and sold near the close
+        (15:50-15:58 ET), held overnight for up to 10 days. $250 risk to the safety stop.
+        No target: the strategy sells when SPY closes above its 5-day average."""
+        base = dict(
+            profile="spyswing",
+            risk_dollars=250.0,
+            max_position_dollars=100_000.0,   # no leverage overnight
+            max_position_pct={AssetClass.STOCK: 1e9, AssetClass.CRYPTO: 0.0},
+            max_open_positions=1,
+            max_trades_per_day=1,
+            max_losses_per_day=1,
+            daily_loss_limit=1.0,
+            weekly_loss_limit=1.0,
+            max_drawdown=0.10,
+            min_reward_risk=0.0,
+            min_net_reward_risk=0.0,
+            tilt_losses_in_row=999,
+            stock_min_price=1.0,
+            stock_max_price=1_000_000.0,
+            stock_entry_start_et="15:50",
+            stock_entry_end_et="15:58",
+            crypto_universe=frozenset({"NONE"}),
+        )
+        base.update(overrides)
+        return cls(**base)
+
+    @classmethod
     def explore(cls, **overrides) -> "RiskConfig":
         """Paper-only 'get data on the board' profile: same sizing math, much looser gates.
 
@@ -165,6 +193,11 @@ def risk_config_from_env() -> RiskConfig:
         if os.environ.get("SPYDAY_MAX_TRADES", "").strip():
             overrides["max_trades_per_day"] = int(os.environ["SPYDAY_MAX_TRADES"])
         return RiskConfig.spyday(**overrides)
+    if profile == "spyswing":
+        for env, key in (("SPYSWING_RISK_DOLLARS", "risk_dollars"), ("SPYSWING_MAX_POSITION", "max_position_dollars")):
+            if os.environ.get(env, "").strip():
+                overrides[key] = float(os.environ[env])
+        return RiskConfig.spyswing(**overrides)
     return RiskConfig(**overrides)
 
 

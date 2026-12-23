@@ -175,10 +175,40 @@ def cmd_run_spyday(a) -> int:
         time.sleep(a.interval)
 
 
+def cmd_run_spyswing(a) -> int:
+    """SPY RSI(2) swing: long only, bought and sold near the close, held overnight (its own account)."""
+    from .config import RiskConfig
+    from .spyswing import SpySwingTrader
+    j = _journal()
+    os.environ["TRADEBOT_RISK_PROFILE"] = "spyswing"
+    gw = _gateway(AssetClass.STOCK, a.broker, a.auto, j, alert=_trade_alert() if a.auto else None,
+                  account="spyswing", risk_cfg=risk_config_from_env())
+    assert isinstance(gw.risk.cfg, RiskConfig) and gw.risk.cfg.profile == "spyswing"
+    gw.base_equity = env_float("SPYSWING_EQUITY", 100_000)
+    trader = SpySwingTrader(gw)
+    c = gw.risk.cfg
+    print(f"Running on {gw.broker.name} ({gw.broker.mode}); {'paper autopilot' if a.auto else 'every entry needs your y/N'}.")
+    print(trader.describe())
+    print(f"Risk ${c.risk_dollars:g} to the safety stop, positions up to ${c.max_position_dollars:,.0f}. "
+          f"Decides once a day after 15:55 ET. Ctrl-C to stop.")
+    while True:
+        now = datetime.now(timezone.utc)
+        try:
+            for line in trader.step(now):
+                print(f"{now:%H:%M} {line}", flush=True)
+        except Exception as e:   # data hiccup: log it, try again next loop
+            print(f"{now:%H:%M} spyswing error: {type(e).__name__}: {str(e)[:200]}", flush=True)
+        if a.once:
+            return 0
+        time.sleep(a.interval)
+
+
 def cmd_run(a) -> int:
     from .universe import Universe
     if a.market == "spyday":
         return cmd_run_spyday(a)
+    if a.market == "spyswing":
+        return cmd_run_spyswing(a)
     j = _journal()
     asset = AssetClass.CRYPTO if a.market == "crypto" else AssetClass.STOCK
     gw = _gateway(asset, a.broker, a.auto, j, alert=_trade_alert() if a.auto else None)
@@ -554,6 +584,12 @@ def cmd_daemon(a) -> int:
         sgw.base_equity = env_float("SPYDAY_EQUITY", 100_000)
         sgw.alert = lambda text: notifier.send(text, key=None)
         day["spyday"] = sgw
+    if "spyswing" in os.environ.get("TRADEBOT_AUTOPILOTS", ""):
+        from .config import RiskConfig
+        wgw = _gateway(AssetClass.STOCK, None, True, j, account="spyswing", risk_cfg=RiskConfig.spyswing())
+        wgw.base_equity = env_float("SPYSWING_EQUITY", 100_000)
+        wgw.alert = lambda text: notifier.send(text, key=None)
+        day["spyswing"] = wgw
     sync = None
     from .alpaca import AlpacaClient, AlpacaSync
     if AlpacaClient.configured():
@@ -654,7 +690,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(fn=cmd_scan)
 
     r = sub.add_parser("run", help="scan + paper trade in a loop")
-    r.add_argument("market", choices=["crypto", "stocks", "spyday"])
+    r.add_argument("market", choices=["crypto", "stocks", "spyday", "spyswing"])
     r.add_argument("symbols", nargs="*")
     r.add_argument("--auto", action="store_true", help="paper autopilot (rulebook stage 1): no y/N prompt")
     r.add_argument("--broker", choices=["paper", "alpaca", "webull"], default=None,
