@@ -89,7 +89,8 @@ class CloudSync:
     def __init__(self, url: str, push_token: str, password: str, secret: str,
                  local: str = "http://127.0.0.1:8787", http=_http, clock=time.time, log=print):
         self.url, self.token, self.secret, self.local = url.rstrip("/"), push_token, secret, local.rstrip("/")
-        self.auth = auth_record(password)
+        # salt fixed by the keys: restarting the sync keeps logins; a new password (or token) ends them
+        self.auth = auth_record(password, salt=hashlib.sha256(f"tradebot-login|{push_token}".encode()).digest()[:16])
         self.http, self.clock, self.log = http, clock, log
         self.last: dict[str, float] = {}
         self.seen: dict[str, int] = {}

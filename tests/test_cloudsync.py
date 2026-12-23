@@ -82,6 +82,13 @@ def test_push_sends_data_runs_commands_and_reports_back():
     assert net.calls[0][2] == {}
 
 
+def test_restarting_the_sync_keeps_logins_but_a_new_password_ends_them():
+    a = CloudSync("https://x", "tok", "pw", SECRET, http=FakeNet(), log=lambda m: None).auth
+    b = CloudSync("https://x", "tok", "pw", SECRET, http=FakeNet(), log=lambda m: None).auth
+    c = CloudSync("https://x", "tok", "pw2", SECRET, http=FakeNet(), log=lambda m: None).auth
+    assert a == b and a["hash"] != c["hash"]
+
+
 def test_a_bad_signature_never_reaches_the_bot():
     now = 1_000.0
     net = FakeNet([signed({"action": "kill", "ts": int(now * 1000)}, secret="wrong" * 8)])
