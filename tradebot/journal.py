@@ -163,19 +163,26 @@ class Journal:
         self, *, account: str, asset_class: str, symbol: str, setup: str, entry: float, stop: float,
         exit_price: float, qty: float, opened_at: datetime, closed_at: datetime | None = None,
         target: float | None = None, fees: float = 0.0, who: str = "Matthew",
-        followed_rules: bool = True, mistake_tag: str = "none", note: str = "",
+        followed_rules: bool = True, mistake_tag: str = "none", note: str = "", side: str = "BUY",
+        mode: str = "manual",
     ) -> int:
         """Journal a trade Matthew placed by hand, so organic trades get the same stats."""
-        if entry <= stop:
-            raise ValueError("long trades need stop below entry")
+        side = side.upper()
+        if side not in ("BUY", "SELL"):
+            raise ValueError("side must be BUY (long) or SELL (short)")
+        d = 1 if side == "BUY" else -1
+        if (entry - stop) * d <= 0:
+            raise ValueError("long trades need the stop below entry" if d == 1 else "short trades need the stop above entry")
+        if qty <= 0:
+            raise ValueError("quantity must be positive")
         if mistake_tag not in MISTAKE_TAGS:
             raise ValueError(f"mistake_tag must be one of {sorted(MISTAKE_TAGS)}")
-        risk = (entry - stop) * qty
-        pnl = (exit_price - entry) * qty - fees
+        risk = abs(entry - stop) * qty
+        pnl = d * (exit_price - entry) * qty - fees
         tid = self.open_trade(
             opened_at=opened_at, account=account, asset_class=asset_class, symbol=symbol.upper(),
-            setup=setup, who=who, mode="manual", entry=entry, stop=stop, target1=target,
-            target2=target, qty=qty, risk_dollars=risk, note=note,
+            setup=setup, who=who, mode=mode, entry=entry, stop=stop, target1=target,
+            target2=target, qty=qty, risk_dollars=risk, note=note, side=side,
         )
         self.update_trade(
             tid, closed_at=closed_at or opened_at, exit_price=exit_price, realized=pnl + fees, fees=fees,

@@ -198,9 +198,14 @@ class WebhookServer:
                     log_fn("dashboard kill rejected: bad secret")
                     return self._send(401, {"error": "unauthorized"})
                 action = "kill" if self.path == "/api/kill" else str(payload.get("action", ""))
-                if action not in ("kill", "pause", "resume", "sync", "take", "close"):
-                    return self._send(400, {"error": "action must be kill, pause, resume, sync, take or close"})
-                if action in ("take", "close"):   # manual mode: the alert id or trade number
+                if action not in ("kill", "pause", "resume", "sync", "take", "close", "log"):
+                    return self._send(400, {"error": "action must be kill, pause, resume, sync, take, close or log"})
+                if action == "log":   # a real-money trade typed into the dashboard: diary only, no order
+                    try:
+                        reason = clean_real_trade(payload.get("arg"))
+                    except ValueError as e:
+                        return self._send(400, {"error": str(e)})
+                elif action in ("take", "close"):   # manual mode: the alert id or trade number
                     reason = str(payload.get("arg") or "")[:40]
                     if not re.fullmatch(r"[A-Za-z0-9-]+", reason):
                         return self._send(400, {"error": "take/close need an alert id or trade number"})
@@ -248,3 +253,37 @@ class WebhookServer:
     def stop(self) -> None:
         self.httpd.shutdown()
         self.httpd.server_close()
+
+
+def clean_real_trade(raw) -> dict:
+    """Check a real-trade diary entry from the dashboard; raises ValueError with a plain reason."""
+    from .journal import MISTAKE_TAGS
+    if not isinstance(raw, dict):
+        raise ValueError("trade details missing")
+    sym = str(raw.get("symbol", "")).strip().upper()
+    if not re.fullmatch(r"[A-Z][A-Z.]{0,9}", sym):
+        raise ValueError("symbol looks wrong")
+    side = str(raw.get("side", "")).upper()
+    if side not in ("BUY", "SELL"):
+        raise ValueError("side must be long or short")
+    out = {"symbol": sym, "side": side}
+    for k, hi in (("entry", 1e6), ("stop", 1e6), ("exit", 1e6), ("qty", 1e6), ("fees", 1e4)):
+        v = raw.get(k, 0 if k == "fees" else None)
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            raise ValueError(f"{k} must be a number") from None
+        if not math.isfinite(v) or v < 0 or v > hi or (k != "fees" and v == 0):
+            raise ValueError(f"{k} is out of range")
+        out[k] = v
+    d = 1 if side == "BUY" else -1
+    if (out["entry"] - out["stop"]) * d <= 0:
+        raise ValueError("stop must be below entry for a long, above entry for a short")
+    out["setup"] = re.sub(r"[^\w :()/+.-]", "", str(raw.get("setup") or "other"))[:40] or "other"
+    m = str(raw.get("mistake") or "none")
+    if m not in MISTAKE_TAGS:
+        raise ValueError("unknown mistake tag")
+    out["mistake"] = m
+    out["followed"] = bool(raw.get("followed", True))
+    out["note"] = re.sub(r"[\x00-\x1f]", " ", str(raw.get("note") or ""))[:200]
+    return out

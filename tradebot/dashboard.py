@@ -153,7 +153,8 @@ def goal_progress(j, now: datetime, positions: list[dict], sleeves: list[dict]) 
     from datetime import date, timedelta
     start = date.fromisoformat(g["start"])
     end = start + timedelta(days=g["days"])
-    rows = list(j.db.execute("SELECT pnl, r_multiple, account FROM trades WHERE status='closed' AND closed_at >= ?",
+    rows = list(j.db.execute("SELECT pnl, r_multiple, account FROM trades WHERE status='closed' AND closed_at >= ? "
+                             "AND account != 'real'",
                              (start.isoformat(),)))
     realized = sum(r["pnl"] or 0 for r in rows)
     wins = sum(1 for r in rows if (r["pnl"] or 0) > 0)

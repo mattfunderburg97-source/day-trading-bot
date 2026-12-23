@@ -172,6 +172,11 @@ details code{font-size:13px}
 .idea .gate{font-size:13px;margin:0;padding:6px 10px;border-radius:6px;background:var(--warnbg)}
 .idea .row{display:flex;gap:10px;flex-wrap:wrap}
 .idea details summary{cursor:pointer;font-size:14px;color:var(--mute)}
+.realform{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px 14px;margin:8px 0 18px}
+.realform label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mute)}
+.realform input,.realform select{font:inherit;font-size:15px;padding:7px 9px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+.realform .wide{grid-column:1/-1}.realform .chk{flex-direction:row;align-items:center;gap:8px}
+.realform .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 #manBlocked{font-size:14px;padding:8px 12px;border-radius:8px;background:var(--warnbg);color:var(--ink)}
 /* phones */
 @media(max-width:600px){
@@ -311,6 +316,25 @@ details code{font-size:13px}
   <div class="stats" id="manCard"></div>
   <p id="manVerdict" style="font-size:15px"></p>
   <div id="manBySetup"></div>
+  <div class="sec"><h2>Real money (Webull)</h2><span class="sub">A diary of trades you placed yourself. Nothing here sends an order; it only records what happened, kept apart from paper.</span></div>
+  <form id="realForm" class="realform" autocomplete="off">
+    <label>Symbol<input name="symbol" value="SPY" required maxlength="10"></label>
+    <label>Side<select name="side"><option value="BUY">Long</option><option value="SELL">Short</option></select></label>
+    <label>Shares<input name="qty" type="number" step="any" min="0" required></label>
+    <label>Entry<input name="entry" type="number" step="any" min="0" required></label>
+    <label>Stop<input name="stop" type="number" step="any" min="0" required></label>
+    <label>Exit<input name="exit" type="number" step="any" min="0" required></label>
+    <label>Fees<input name="fees" type="number" step="any" min="0" value="0"></label>
+    <label>Setup<select name="setup"><option>A: ORB</option><option>B: VWAP pullback</option><option>C: Level reversal</option><option>my own idea</option><option>other</option></select></label>
+    <label>Mistake<select name="mistake" id="realMistake"><option>none</option></select></label>
+    <label class="chk"><input name="followed" type="checkbox" checked> I followed my rules</label>
+    <label class="wide">Note (how it felt, what you'd do differently)<input name="note" maxlength="200"></label>
+    <div class="wide row"><button type="submit" class="primary">Log real trade</button><span id="realRisk" class="sub"></span></div>
+  </form>
+  <div class="stats" id="realCard"></div>
+  <p id="realVerdict" style="font-size:15px"></p>
+  <div id="realRecent"></div>
+
   <details style="margin-top:20px"><summary>How manual mode works</summary>
   <p>After every 5-minute bar from 9:35 to 15:30 ET the bot checks SPY and QQQ with the A/B/C rules (opening-range breakout, VWAP pullback, level reversal, longs and shorts, candle confirmation). A setup that passes every rule becomes an alert here and on Discord. You decide: <b>Take</b> it, or let it expire. The bot sizes it from your risk per trade, watches the stop and target, and closes everything by 15:55. Limits you can't argue with: done for the day at the daily loss limit, a maximum number of trades, and a 30-minute break after 2 losses in a row.</p>
   <p>Honest note: the A/B/C rules on their own were about breakeven over 2019-2026. They are a shortlist. The scorecard measures whether <i>your judgement</i> on top of them makes money. Give it at least 30 trades before judging.</p>
@@ -768,6 +792,7 @@ const ACTIONS = {
   kill:   { title: 'Stop all trading today?', text: 'No new entries on any account for the rest of the day. Open positions are sold at their next price check.', ok: 'Stop trading', cls: 'alarm' },
   sync:   { title: 'Check Alpaca now?', text: 'Reads the Alpaca paper account, positions and market clock. Changes nothing.', ok: 'Check now', cls: 'primary' },
   take:   { title: 'Take this setup?', text: 'Paper trade at the current price with the alert\'s stop and a 2R target, sized to your risk per trade. Every limit still applies.', ok: 'Take it', cls: 'primary' },
+  log:    { title: 'Log this real trade?', text: 'Saves it to your real-money diary. No order is sent anywhere.', ok: 'Log it', cls: 'primary' },
   close:  { title: 'Close this trade now?', text: 'Sells (or buys back) the whole position at the latest price.', ok: 'Close it', cls: 'alarm' },
 };
 const dlg = $('dlg'); let pending = null;
@@ -795,7 +820,7 @@ async function confirmPending() {
     if (r.status === 202) {
       if ($('remember').checked) secretStore.set(secret);
       pending = null; dlg.close();
-      const m = { pause: 'Pause sent.', resume: 'Resume sent.', kill: 'Kill switch sent.', sync: 'Alpaca check started.', take: 'Take sent: watch your open trades and Discord for the answer.', close: 'Close sent.' }[action] + ' The bot applies it within one loop.';
+      const m = { pause: 'Pause sent.', resume: 'Resume sent.', kill: 'Kill switch sent.', sync: 'Alpaca check started.', take: 'Take sent: watch your open trades and Discord for the answer.', close: 'Close sent.', log: 'Real trade sent to the diary.' }[action] + ' The bot applies it within one loop.';
       toast(m); say(m); for (const ms of [1500, 4000, 7000, 11000]) setTimeout(poll, ms);
     } else if (r.status === 401) { secretStore.set(''); $('secretBox').hidden = false; $('dlgMsg').textContent = 'Wrong secret. Nothing changed.'; say('Wrong secret. Nothing changed.'); }
     else { $('dlgMsg').textContent = `Not accepted (HTTP ${r.status}). Use "tradebot ${action === 'sync' ? 'alpaca-check' : action}" in a terminal.`; }
@@ -1103,7 +1128,7 @@ function renderManual() {
       <div class="t"><b>${esc(a.symbol)}</b><span class="tag ${short ? 'short' : 'long'}">${short ? 'SHORT' : 'LONG'}</span>${badge}<small style="color:var(--mute)">${esc(a.setup)} · ${new Date(a.ts).toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York'})} ET</small></div>
       <div class="lv"><span>entry ~${px(a.entry)}</span><span>stop ${px(a.stop)}</span><span>target ${px(a.target)}</span><span>${a.qty} shares</span>${a.candle ? `<span>candle: ${esc(a.candle)}</span>` : ''}</div>
       <details><summary>Why (${a.checks.length} rules)</summary><ul>${a.checks.map(c => `<li class="${c.ok ? 'c-ok' : 'c-no'}"><span>${esc(c.rule)}</span>${c.detail ? `<small>${esc(c.detail)}</small>` : ''}</li>`).join('')}</ul></details>
-      ${a.status === 'open' ? `<div class="row"><button type="button" class="primary" data-take="${esc(a.id)}" data-desc="${esc(`${a.symbol} ${short ? 'short' : 'long'} (${a.setup}), stop ${a.stop}.`)}">Take it</button></div>` : ''}
+      <div class="row">${a.status === 'open' ? `<button type="button" class="primary" data-take="${esc(a.id)}" data-desc="${esc(`${a.symbol} ${short ? 'short' : 'long'} (${a.setup}), stop ${a.stop}.`)}">Take it (paper)</button>` : ''}<button type="button" data-copy="${esc(JSON.stringify({symbol: a.symbol, side: a.side, qty: a.qty, entry: a.entry, stop: a.stop, setup: a.setup}))}">I traded this for real</button></div>
     </div>`;
   }).join('') : '<p class="empty">No alerts yet today. The bot checks after every 5-minute bar, 9:35 to 15:30 ET.</p>';
   $('manOpen').innerHTML = m.open.length ? m.open.map(t => `<div class="idea" style="cursor:default">
@@ -1119,11 +1144,53 @@ function renderManual() {
     [`<span class="${w.total >= 0 ? 'pos' : 'neg'}">${money(w.total, 2)}</span>`, `last 7 days (${w.trades} trades)`],
   ].map(([b, t]) => `<div><b>${b}</b><span>${t}</span></div>`).join('');
   $('manVerdict').textContent = c.verdict;
+  renderReal(m);
   const bs = Object.entries(c.by_setup || {});
   $('manBySetup').innerHTML = bs.length ? `<ul>${bs.map(([k, v]) => `<li>${esc(k)}: ${v.trades} trades, <span class="${v.total >= 0 ? 'pos' : 'neg'}">${money(v.total, 2)}</span></li>`).join('')}</ul>` : '';
 }
 $('manAlerts').addEventListener('click', e => { const b = e.target.closest('[data-take]'); if (b) ask('take', 'dashboard', b.dataset.take, b.dataset.desc); });
 $('manOpen').addEventListener('click', e => { const b = e.target.closest('[data-close]'); if (b) ask('close', 'dashboard', b.dataset.close, b.dataset.desc); });
+
+// ---------- real-money diary ----------
+function realFields() {
+  const f = new FormData($('realForm')), o = Object.fromEntries(f.entries());
+  o.followed = $('realForm').followed.checked; return o;
+}
+function realPreview() {
+  const o = realFields(), e = +o.entry, st = +o.stop, x = +o.exit, q = +o.qty, d = o.side === 'SELL' ? -1 : 1;
+  if (!(e > 0 && st > 0 && q > 0)) { $('realRisk').textContent = ''; return; }
+  const risk = Math.abs(e - st) * q, pnl = x > 0 ? d * (x - e) * q - (+o.fees || 0) : null;
+  const bad = (e - st) * d <= 0;
+  $('realRisk').textContent = bad ? (d > 0 ? 'Stop must be below entry for a long.' : 'Stop must be above entry for a short.')
+    : `Risked ${money(risk, 2)}` + (pnl != null ? ` · P&L ${money(pnl, 2)} (${(pnl / risk).toFixed(2)}R)` : '');
+}
+$('realForm').addEventListener('input', realPreview);
+$('realForm').addEventListener('submit', e => {
+  e.preventDefault(); const o = realFields();
+  ask('log', 'dashboard', o, `${o.symbol.toUpperCase()} ${o.side === 'SELL' ? 'short' : 'long'} ${o.qty} @ ${o.entry} → ${o.exit}, stop ${o.stop}.`);
+});
+function renderReal(m) {
+  const r = m && m.real; if (!r) return;
+  const sel = $('realMistake');
+  if (sel.options.length < 2) sel.innerHTML = ['none', ...r.mistakes.filter(x => x !== 'none')].map(x => `<option>${esc(x)}</option>`).join('');
+  const c = r.scorecard, w = r.week;
+  $('realCard').innerHTML = [
+    [c.trades, 'real trades'], [c.trades ? Math.round(c.win_rate * 100) + '%' : '–', 'win rate'],
+    [`${money(c.avg_win, 2)} / ${money(c.avg_loss, 2)}`, 'average win / loss'],
+    [`<span class="${c.total >= 0 ? 'pos' : 'neg'}">${money(c.total, 2)}</span>`, 'total real P&L'],
+    [`<span class="${w.total >= 0 ? 'pos' : 'neg'}">${money(w.total, 2)}</span>`, `last 7 days (${w.trades})`],
+  ].map(([b, t]) => `<div><b>${b}</b><span>${t}</span></div>`).join('');
+  $('realVerdict').textContent = c.trades ? c.verdict : 'No real trades logged yet.';
+  $('realRecent').innerHTML = r.recent.length ? `<ul>${r.recent.map(t => `<li>#${t.id} ${new Date(t.closed_at).toLocaleDateString()} ${esc(t.symbol)} ${t.side === 'SELL' ? 'short' : 'long'} ${t.qty} (${esc(t.setup)}): ${px(t.entry)} → ${px(t.exit_price)}, <span class="${t.pnl >= 0 ? 'pos' : 'neg'}">${money(t.pnl, 2)}</span> ${(t.r_multiple >= 0 ? '+' : '') + t.r_multiple.toFixed(2)}R${t.followed_rules ? '' : ' · <b>broke rules</b>'}${t.mistake_tag && t.mistake_tag !== 'none' ? ' · ' + esc(t.mistake_tag) : ''}${t.note ? ` <small style="color:var(--mute)">“${esc(t.note)}”</small>` : ''}</li>`).join('')}</ul>` : '';
+}
+// alert cards: copy an alert into the real-trade form
+$('manAlerts').addEventListener('click', e => {
+  const b = e.target.closest('[data-copy]'); if (!b) return;
+  const a = JSON.parse(b.dataset.copy), f = $('realForm');
+  f.symbol.value = a.symbol; f.side.value = a.side; f.qty.value = a.qty; f.entry.value = a.entry; f.stop.value = a.stop;
+  if (![...f.setup.options].some(o => o.value === a.setup)) f.setup.add(new Option(a.setup, a.setup), 0);
+  f.setup.value = a.setup; f.exit.focus(); f.scrollIntoView({behavior: 'smooth', block: 'center'}); realPreview();
+});
 
 tab(location.hash.slice(1));
 if (embedded) { render(embedded); $('live').innerHTML = '<p class="empty">Live charts show in the running dashboard.</p>'; }

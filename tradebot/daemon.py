@@ -205,6 +205,10 @@ class Daemon:
                 out.append(self.set_paused(kind == "pause", arg, now))
             elif kind == "sync" and self.broker_sync is not None:
                 self.broker_sync._last = -1e18   # run the Alpaca check on this step
+            elif kind == "log" and self.desk is not None:
+                msg = self.desk.log_real(arg, now)
+                out.append(f"manual: {msg}")
+                self.notifier.send(f"tradebot: {msg}", key=None)
             elif kind in ("take", "close") and self.desk is not None:
                 msg = self.desk.take(arg, now) if kind == "take" else self.desk.close(arg, now)
                 out.append(f"manual: {msg}")

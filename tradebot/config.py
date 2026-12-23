@@ -113,7 +113,7 @@ class RiskConfig:
         base = dict(
             profile="manual",
             allow_shorts=True,
-            risk_dollars=100.0,
+            risk_dollars=25.0,
             daily_loss_dollars=200.0,
             daily_goal_dollars=None,
             max_position_dollars=50_000.0,
