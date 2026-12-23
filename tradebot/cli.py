@@ -588,6 +588,21 @@ def cmd_daemon(a) -> int:
         wgw.base_equity = env_float("SPYSWING_EQUITY", 100_000)
         wgw.alert = lambda text: notifier.send(text, key=None)
         day["spyswing"] = wgw
+    desk = None
+    manual_syms = [x.strip().upper() for x in os.environ.get("MANUAL_MODE", "").replace("|", ",").split(",") if x.strip()]
+    if manual_syms:
+        # manual mode: alerts for Matthew, local paper simulator (never the Alpaca account)
+        from .brokers import PaperBroker
+        from .config import RiskConfig
+        from .manual import ACCOUNT, ManualDesk
+        mgw = OrderGateway(ACCOUNT, AssetClass.STOCK, PaperBroker("manual-paper"), j,
+                           env_float("MANUAL_EQUITY", 25_000), RiskManager(RiskConfig.manual_from_env()),
+                           who="Matthew (manual mode)", alert=lambda text: notifier.send(text, key=None))
+        desk = ManualDesk(mgw, manual_syms, notify=lambda text: notifier.send(text, key=None))
+        day[ACCOUNT] = mgw
+        c = mgw.risk.cfg
+        print(f"manual mode: alerts for {', '.join(manual_syms)}; ${c.risk_dollars:g} risk, "
+              f"done at -${c.daily_loss_dollars:g}, max {c.max_trades_per_day} trades/day (local paper simulator)")
     sync = None
     from .alpaca import AlpacaClient, AlpacaSync
     if AlpacaClient.configured():
@@ -608,7 +623,7 @@ def cmd_daemon(a) -> int:
         print(f"copy trading (setup K): {'auto, top ' + str(copier.top_n) + ' leaderboard traders' if copier.auto else str(len(copier.fixed)) + ' addresses'}, "
               f"checked every {copier.poll_seconds:g}s, paper account {day[AssetClass.CRYPTO].account}")
     d = Daemon(day, runners, best_market_data(), notifier, alerts=alerts, heartbeat_path=a.heartbeat,
-               broker_sync=sync, copier=copier)
+               broker_sync=sync, copier=copier, desk=desk)
     server = None
     secret = os.environ.get("WEBHOOK_SECRET", "")
     if len(secret) < 16:

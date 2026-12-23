@@ -106,6 +106,50 @@ class RiskConfig:
         return cls(**base)
 
     @classmethod
+    def manual(cls, **overrides) -> "RiskConfig":
+        """Manual mode (paper, local simulator): the bot finds SPY/QQQ setups and alerts; Matthew
+        takes or skips each one. Guardrails a human needs most: $100 risk a trade, done for the day
+        at -$200, 3 trades a day, and a 30-minute break after 2 losses in a row."""
+        base = dict(
+            profile="manual",
+            allow_shorts=True,
+            risk_dollars=100.0,
+            daily_loss_dollars=200.0,
+            daily_goal_dollars=None,
+            max_position_dollars=50_000.0,
+            max_position_pct={AssetClass.STOCK: 1e9, AssetClass.CRYPTO: 0.0},
+            max_open_positions=2,
+            max_trades_per_day=3,
+            max_losses_per_day=3,
+            daily_loss_limit=1.0,
+            weekly_loss_limit=1.0,
+            max_drawdown=0.5,
+            min_reward_risk=1.0,
+            min_net_reward_risk=0.0,
+            tilt_losses_in_row=2,
+            tilt_cooldown_minutes=30,
+            stock_min_price=1.0,
+            stock_max_price=1_000_000.0,
+            stock_entry_start_et="09:35",
+            stock_entry_end_et="15:30",
+            stock_flatten_et="15:55",
+            crypto_universe=frozenset({"NONE"}),
+        )
+        base.update(overrides)
+        return cls(**base)
+
+    @classmethod
+    def manual_from_env(cls) -> "RiskConfig":
+        o = {}
+        for env, key in (("MANUAL_RISK_DOLLARS", "risk_dollars"), ("MANUAL_DAILY_LOSS", "daily_loss_dollars"),
+                         ("MANUAL_DAILY_GOAL", "daily_goal_dollars"), ("MANUAL_MAX_POSITION", "max_position_dollars")):
+            if os.environ.get(env, "").strip():
+                o[key] = float(os.environ[env])
+        if os.environ.get("MANUAL_MAX_TRADES", "").strip():
+            o["max_trades_per_day"] = int(os.environ["MANUAL_MAX_TRADES"])
+        return cls.manual(**o)
+
+    @classmethod
     def spyswing(cls, **overrides) -> "RiskConfig":
         """SPY RSI(2) swing (paper): long only, one position, bought and sold near the close
         (15:50-15:58 ET), held overnight for up to 10 days. $250 risk to the safety stop.

@@ -55,8 +55,9 @@ def idea_event(idea: DayIdea, target_r: float) -> dict:
 class DailyCloses:
     """SPY daily closes, refreshed once per ET day (Alpaca first, Yahoo as fallback)."""
 
-    def __init__(self, fetch=None):
+    def __init__(self, fetch=None, symbol: str = SYMBOL):
         self._fetch = fetch
+        self.symbol = symbol
         self._day: date | None = None
         self._rows: list[tuple[date, float]] = []
 
@@ -64,11 +65,11 @@ class DailyCloses:
         from .alpaca import AlpacaClient
         if AlpacaClient.configured():
             try:
-                return [(date.fromisoformat(d), c) for d, c in AlpacaClient().stock_daily_closes(SYMBOL, 60)]
+                return [(date.fromisoformat(d), c) for d, c in AlpacaClient().stock_daily_closes(self.symbol, 60)]
             except Exception:
                 pass
         import yfinance as yf
-        df = yf.Ticker(SYMBOL).history(period="3mo", interval="1d")
+        df = yf.Ticker(self.symbol).history(period="3mo", interval="1d")
         return sorted((ts.date(), float(r["Close"])) for ts, r in df.iterrows())
 
     def before(self, day: date) -> list[float]:
@@ -81,14 +82,19 @@ class DailyCloses:
         return [c for d, c in self._rows if d < day]
 
 
-def spy_bars(days: int = 5) -> list[Bar]:
-    """Real-time first: Alpaca IEX bars (prices real-time, volume partial), then Yahoo."""
+def five_min_bars(symbol: str, days: int = 5) -> list[Bar]:
+    """Closed regular-session 5-minute bars. Real-time first: Alpaca IEX (prices real-time, volume
+    partial), then Yahoo."""
     from .data.stocks import _alpaca_bars, stock_bars
     try:
-        bars = _alpaca_bars(SYMBOL, 5, days)
+        bars = _alpaca_bars(symbol, 5, days)
     except Exception:
         bars = []
-    return bars or stock_bars(SYMBOL, 5, days)
+    return bars or stock_bars(symbol, 5, days)
+
+
+def spy_bars(days: int = 5) -> list[Bar]:
+    return five_min_bars(SYMBOL, days)
 
 
 class SpyDayTrader:
