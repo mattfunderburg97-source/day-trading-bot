@@ -94,14 +94,19 @@ def snapshot(day_gateways: dict, runners: list[TrendRunner], closes: dict[str, l
                                               "status", "fees")})
     events = []
     if j:
-        for e in j.events(limit=300):
+        for e in j.db.execute("SELECT * FROM events WHERE kind != 'idea' ORDER BY id DESC LIMIT 300"):
             events.append({"ts": e["ts"], "account": e["account"], "kind": e["kind"], "symbol": e["symbol"],
                            "detail": json.loads(e["detail"] or "{}")})
     positions = open_positions(j, {r.gw.account for r in runners}) if j else []
+    spy = None
+    if j:
+        from .spyday_view import journal_part
+        sgw = day_gateways.get("spyday")
+        spy = journal_part(j, now, sgw.risk.cfg if sgw else None)
     goal = goal_progress(j, now, positions, sleeves) if j else None
     return {
         "mode": mode, "generated": now.isoformat(), "heartbeat": heartbeat or {},
-        "positions": positions, "goal": goal,
+        "positions": positions, "goal": goal, "spyday": spy,
         "accounts": accounts, "sleeves": sleeves, "trades": trades, "events": events,
         "equity": equity_curves(runners), "benchmark": benchmark or [],
         "trend_start": _f(sum(r.gw.base_equity for r in runners)),
@@ -118,12 +123,14 @@ def open_positions(j, trend_accounts: set[str]) -> list[dict]:
         m = marks.get((t["account"], t["symbol"]))
         px = m[0] if m else None
         final = t["target2"] or t["target1"]
+        d = -1 if (t["side"] if "side" in t.keys() else "BUY") == "SELL" else 1
         out.append({
             "id": t["id"], "account": t["account"], "symbol": t["symbol"], "setup": t["setup"],
             "opened_at": t["opened_at"], "qty": _f(t["remaining_qty"], 6), "entry": _f(t["entry"], 6),
             "stop": _f(t["stop"], 6), "target": _f(final, 6), "price": _f(px, 6), "price_at": m[1] if m else None,
-            "unrealized": _f((px - t["entry"]) * t["remaining_qty"] + (t["realized"] or 0)) if px else None,
-            "to_target": _f((px - t["entry"]) / (final - t["entry"]), 3) if px and final and final > t["entry"] else None,
+            "side": "SHORT" if d < 0 else "LONG",
+            "unrealized": _f(d * (px - t["entry"]) * t["remaining_qty"] + (t["realized"] or 0)) if px else None,
+            "to_target": _f((px - t["entry"]) / (final - t["entry"]), 3) if px and final and final != t["entry"] else None,
         })
     return out
 

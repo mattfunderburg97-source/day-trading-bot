@@ -39,7 +39,8 @@ CREATE TABLE IF NOT EXISTS trades (
     time_stop_at TEXT,
     exit_by_et TEXT,
     order_ids TEXT,
-    note TEXT
+    note TEXT,
+    side TEXT NOT NULL DEFAULT 'BUY'
 );
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -93,6 +94,10 @@ class Journal:
         self.db = sqlite3.connect(self.path)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        cols = {r["name"] for r in self.db.execute("PRAGMA table_info(trades)")}
+        if "side" not in cols:   # journals made before shorts existed: every trade was a long
+            self.db.execute("ALTER TABLE trades ADD COLUMN side TEXT NOT NULL DEFAULT 'BUY'")
+            self.db.commit()
 
     # --- audit log -------------------------------------------------------
     def log_event(self, account: str, kind: str, symbol: str | None, detail: dict, ts: datetime | None = None):

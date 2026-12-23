@@ -26,7 +26,10 @@ class Bar:
 
 @dataclass
 class Signal:
-    """A trade idea produced by a setup (or typed in by a human). Long-only in v1."""
+    """A trade idea produced by a setup (or typed in by a human).
+
+    side "BUY" = long (stop below entry), "SELL" = short (stop above entry). Shorts are only
+    accepted by a risk profile with allow_shorts (the SPY day trader), stocks only."""
 
     symbol: str
     asset_class: AssetClass
@@ -41,15 +44,21 @@ class Signal:
     side: str = "BUY"
     # Swing sleeves (Setup D) size by dollars of exposure, not by the stop distance.
     target_notional: float | None = None
+    # True: one exit at target2, no half-off at 2R (the SPY day trader's tested exit)
+    single_target: bool = False
+
+    @property
+    def direction(self) -> int:
+        return -1 if self.side == "SELL" else 1
 
     @property
     def risk_per_unit(self) -> float:
-        return self.entry - self.stop
+        return abs(self.entry - self.stop)
 
     @property
     def target1(self) -> float:
-        """First target is always 2R (rulebook: half off at 2R)."""
-        return self.entry + 2 * self.risk_per_unit
+        """First target is always 2R (rulebook: half off at 2R), in the trade's direction."""
+        return self.entry + self.direction * 2 * self.risk_per_unit
 
 
 @dataclass

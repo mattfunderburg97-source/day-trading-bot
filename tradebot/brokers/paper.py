@@ -22,16 +22,17 @@ class PaperBroker:
         return True
 
     def place_entry(self, plan: OrderPlan) -> Fill:
-        px = plan.signal.entry * (1 + self.slippage)
+        d = plan.signal.direction
+        px = plan.signal.entry * (1 + d * self.slippage)
         self.stops[plan.signal.symbol] = plan.signal.stop
-        return Fill(plan.signal.symbol, "BUY", plan.quantity, px, px * plan.quantity * self.fee_rate,
+        return Fill(plan.signal.symbol, plan.signal.side, plan.quantity, px, px * plan.quantity * self.fee_rate,
                     f"{self.name}-{next(self._ids)}", "simulated")
 
-    def update_stop(self, symbol: str, qty: float, stop: float) -> None:
+    def update_stop(self, symbol: str, qty: float, stop: float, side: str = "SELL") -> None:
         self.stops[symbol] = stop
 
-    def place_exit(self, symbol: str, qty: float, price: float, reason: str) -> Fill:
-        px = price * (1 - self.slippage)
+    def place_exit(self, symbol: str, qty: float, price: float, reason: str, side: str = "SELL") -> Fill:
+        px = price * (1 + self.slippage) if side == "BUY" else price * (1 - self.slippage)
         if qty <= 0:
             raise ValueError("exit qty must be positive")
-        return Fill(symbol, "SELL", qty, px, px * qty * self.fee_rate, f"{self.name}-{next(self._ids)}", "simulated")
+        return Fill(symbol, side, qty, px, px * qty * self.fee_rate, f"{self.name}-{next(self._ids)}", "simulated")
