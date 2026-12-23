@@ -1,6 +1,6 @@
 import json
 import queue
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from test_spyday import downtrend_with_pullback
 from tradebot.brokers import PaperBroker
@@ -41,7 +41,7 @@ def test_alerts_once_and_take_opens_a_paper_trade_with_guardrails():
     assert "opened" in msg, msg
     t = gw.journal.open_trades(ACCOUNT)[0]
     assert t["side"] == "SELL" and t["setup"].startswith("M: ") and t["stop"] > t["entry"]
-    assert abs(t["risk_dollars"] - 100) < 5               # $100 risk
+    assert abs(t["risk_dollars"] - 25) < 2                # $25 risk
     assert "already taken" in d.take(aid, now + timedelta(minutes=2))
     st = d.state(now + timedelta(minutes=2))
     assert st["alerts"][0]["status"] == "taken" and st["open"][0]["id"] == t["id"]
@@ -96,3 +96,37 @@ def test_dashboard_take_command_reaches_the_desk():
         assert post({"secret": "wrong" * 5, "action": "take", "arg": "SPY-1"}) == 401
     finally:
         srv.stop()
+
+
+def test_real_trades_are_a_separate_diary():
+    from tradebot.webhook import clean_real_trade
+    d, gw, _ = desk_with({"SPY": lambda: [], "QQQ": lambda: []})
+    f = clean_real_trade({"symbol": "spy", "side": "SELL", "qty": "10", "entry": "600", "stop": "602.5",
+                          "exit": "596", "fees": "0", "setup": "B: VWAP pullback", "mistake": "none",
+                          "followed": True, "note": "nervous but stuck to it"})
+    msg = d.log_real(f)
+    assert "real trade #" in msg and "+40.00" in msg and "+1.60R" in msg, msg
+    st = d.state()
+    assert st["real"]["scorecard"]["trades"] == 1 and st["real"]["recent"][0]["note"] == "nervous but stuck to it"
+    assert st["scorecard"]["trades"] == 0               # paper scorecard untouched
+    assert not gw.journal.open_trades()                 # diary only: nothing open, no order
+    assert gw.state(datetime.now(timezone.utc)).trades_today == 0             # real trades never use up paper limits
+    for bad in ({"symbol": "SPY", "side": "BUY", "qty": 1, "entry": 600, "stop": 601, "exit": 600},   # stop above long
+                {"symbol": "SPY;", "side": "BUY", "qty": 1, "entry": 600, "stop": 599, "exit": 600},
+                {"symbol": "SPY", "side": "BUY", "qty": "x", "entry": 600, "stop": 599, "exit": 600},
+                {"symbol": "SPY", "side": "BUY", "qty": 1, "entry": 600, "stop": 599, "exit": 600, "mistake": "bogus"}):
+        try:
+            clean_real_trade(bad)
+            raise AssertionError(f"accepted {bad}")
+        except ValueError:
+            pass
+
+
+def test_paper_goal_tracker_ignores_real_money(monkeypatch):
+    from datetime import datetime, timezone
+    from tradebot import dashboard
+    d, gw, _ = desk_with({"SPY": lambda: [], "QQQ": lambda: []})
+    d.log_real({"symbol": "SPY", "side": "BUY", "qty": 10, "entry": 600, "stop": 598, "exit": 610, "setup": "other"})
+    monkeypatch.setattr(dashboard, "goal_settings", lambda: {"profit": 1000, "start": "2020-01-01", "days": 10000})
+    g = dashboard.goal_progress(gw.journal, datetime.now(timezone.utc), [], [])
+    assert g["closed"] == 0 and g["realized"] == 0

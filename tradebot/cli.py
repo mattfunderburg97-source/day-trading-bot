@@ -443,7 +443,8 @@ def cmd_journal(a) -> int:
             account=a.account or ("coinbase" if a.asset == "crypto" else "webull"), asset_class=a.asset,
             symbol=a.symbol, setup=a.setup, entry=a.entry, stop=a.stop, exit_price=a.exit, qty=a.qty,
             opened_at=opened, target=a.target, fees=a.fees, who=a.who,
-            followed_rules=not a.broke_rules, mistake_tag=a.mistake, note=a.note,
+            followed_rules=not a.broke_rules, mistake_tag=a.mistake, note=a.note, side=a.side,
+            mode="real" if a.account == "real" else "manual",
         )
         t = j.get(tid)
         print(f"logged #{tid}: {t['symbol']} {t['setup']} P&L ${t['pnl']:.2f} = {t['r_multiple']:+.2f}R")
@@ -767,7 +768,8 @@ def build_parser() -> argparse.ArgumentParser:
     ja.add_argument("--target", type=float)
     ja.add_argument("--fees", type=float, default=0.0)
     ja.add_argument("--opened", help="ISO time, default now")
-    ja.add_argument("--account")
+    ja.add_argument("--account", help='"real" for a real-money trade (kept apart from paper)')
+    ja.add_argument("--side", choices=["BUY", "SELL"], default="BUY", help="BUY = long, SELL = short")
     ja.add_argument("--who", default="Matthew")
     ja.add_argument("--broke-rules", action="store_true")
     ja.add_argument("--mistake", default="none", choices=sorted(MISTAKE_TAGS))

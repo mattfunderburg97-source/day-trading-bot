@@ -25,12 +25,13 @@ from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 
 from .indicators import ET, et_date
-from .journal import parse_ts
+from .journal import MISTAKE_TAGS, parse_ts
 from .market_hours import is_trading_day
 from .models import AssetClass, Bar, Signal
 from .setups.spy_day import DayIdea, DayParams, build_context, scan
 
 ACCOUNT = "manual"
+REAL_ACCOUNT = "real"          # trades Matthew placed with real money (diary only)
 ALERT_TTL = timedelta(minutes=15)
 REPEAT_GAP = timedelta(minutes=30)       # same symbol + setup + side not re-alerted sooner
 MAX_ALERTS_PER_SYMBOL_DAY = 8
@@ -189,9 +190,28 @@ class ManualDesk:
         return self.gw.reduce(t["id"], t["remaining_qty"], price, "closed by Matthew", now)
 
     # --- how am I doing? --------------------------------------------------------
-    def scorecard(self, now: datetime | None = None, days: int | None = None) -> dict:
+    def log_real(self, f: dict, now: datetime | None = None) -> str:
+        """Journal a REAL-money trade Matthew placed himself in Webull (account "real").
+        Nothing is sent to any broker: this is a diary entry, kept apart from every paper account."""
         now = now or datetime.now(timezone.utc)
-        rows = [t for t in self.gw.journal.closed_trades(ACCOUNT)
+        try:
+            opened = parse_ts(f["opened"]) if f.get("opened") else now
+            tid = self.gw.journal.add_manual_trade(
+                account=REAL_ACCOUNT, asset_class="stock", symbol=f["symbol"], setup=f["setup"],
+                entry=float(f["entry"]), stop=float(f["stop"]), exit_price=float(f["exit"]), qty=float(f["qty"]),
+                opened_at=opened, closed_at=now, fees=float(f.get("fees") or 0), who="Matthew (real money)",
+                followed_rules=bool(f.get("followed", True)), mistake_tag=f.get("mistake") or "none",
+                note=f.get("note") or "", side=f["side"], mode="real",
+            )
+        except (KeyError, TypeError, ValueError) as e:
+            return f"real trade not logged: {e}"
+        t = self.gw.journal.get(tid)
+        return (f"real trade #{tid} logged: {t['symbol']} {'short' if t['side'] == 'SELL' else 'long'} "
+                f"{t['qty']:g} @ {t['entry']:g} -> {t['exit_price']:g}, P&L ${t['pnl']:+,.2f} ({t['r_multiple']:+.2f}R)")
+
+    def scorecard(self, now: datetime | None = None, days: int | None = None, account: str = ACCOUNT) -> dict:
+        now = now or datetime.now(timezone.utc)
+        rows = [t for t in self.gw.journal.closed_trades(account)
                 if days is None or now - parse_ts(t["closed_at"]) <= timedelta(days=days)]
         r = [t["pnl"] / t["risk_dollars"] for t in rows if t["risk_dollars"]]
         pnl = [t["pnl"] for t in rows]
@@ -260,4 +280,11 @@ class ManualDesk:
                 "limits": {"risk": c.risk_dollars, "loss": c.daily_loss_dollars, "goal": c.daily_goal_dollars,
                            "max_trades": c.max_trades_per_day, "tilt": f"{c.tilt_losses_in_row} losses in a row -> "
                                                                       f"{c.tilt_cooldown_minutes} min break"},
-                "blocked": blocks, "scorecard": self.scorecard(now), "week": self.scorecard(now, days=7)}
+                "blocked": blocks, "scorecard": self.scorecard(now), "week": self.scorecard(now, days=7),
+                "real": {"scorecard": self.scorecard(now, account=REAL_ACCOUNT),
+                         "week": self.scorecard(now, days=7, account=REAL_ACCOUNT),
+                         "recent": [{k: t[k] for k in ("id", "symbol", "setup", "side", "entry", "stop", "exit_price",
+                                                       "qty", "pnl", "r_multiple", "closed_at", "followed_rules",
+                                                       "mistake_tag", "note")}
+                                    for t in self.gw.journal.closed_trades(REAL_ACCOUNT)[-15:][::-1]],
+                         "mistakes": sorted(MISTAKE_TAGS)}}
