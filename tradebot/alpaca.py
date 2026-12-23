@@ -91,7 +91,7 @@ class AlpacaClient:
             data = self._request(DATA_HOST, f"/v2/stocks/{urllib.parse.quote(symbol)}/bars", params)
             for b in data.get("bars") or []:
                 ts = datetime.fromisoformat(b["t"].replace("Z", "+00:00"))
-                out.append((ts.astimezone(ET).date().isoformat(), float(b["h"]), float(b["l"]), float(b["c"])))
+                out.append((ts.astimezone(ET).date().isoformat(), float(b.get("h", b["c"])), float(b.get("l", b["c"])), float(b["c"])))
             token = data.get("next_page_token")
             if not token:
                 break
