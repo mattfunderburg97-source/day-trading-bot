@@ -572,6 +572,10 @@ function render(s) {
 
   // markets
   $('mktTitle').textContent = s.sleeves.length && s.sleeves.every(x => !x.qty) ? 'Markets: all in cash, every trend is down' : 'Markets';
+  if (!s.sleeves.length) {   // trend strategy off (TRADEBOT_TREND=off): say so instead of a blank tab
+    $('mkts').innerHTML = '<p class="empty">The trend strategy is switched off, so there are no markets to show here. '
+      + 'SPY is on the <a href="#spy" onclick="tab(\'spy\');return false">SPY trader</a> tab, and SPY/QQQ alerts are on the <a href="#manual" onclick="tab(\'manual\');return false">Manual</a> tab.</p>';
+  } else
   $('mkts').innerHTML = s.sleeves.map((x, i) => {
     const st = stateOf(x), gap = x.sma100 ? x.price / x.sma100 - 1 : null, w = Math.round((x.target ?? 0) * 100);
     const ld = x.last_decision;
