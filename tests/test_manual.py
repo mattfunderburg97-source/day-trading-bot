@@ -2,7 +2,6 @@ import json
 import queue
 from datetime import date, timedelta
 
-from helpers import bar
 from test_spyday import downtrend_with_pullback
 from tradebot.brokers import PaperBroker
 from tradebot.config import RiskConfig
