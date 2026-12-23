@@ -132,6 +132,7 @@ class Daemon:
         log: Callable[[str], None] = print,
         broker_sync=None,
         copier=None,
+        desk=None,
     ):
         self.day_gateways = day_gateways
         self.runners = runners
@@ -152,6 +153,7 @@ class Daemon:
         self.commands: queue.Queue = queue.Queue()   # (action, reason) from the dashboard
         self.broker_sync = broker_sync                # AlpacaSync or None
         self.copier = copier                          # CopyTrader (setup K) or None
+        self.desk = desk                              # ManualDesk (manual mode) or None
         self.journal = next(iter(day_gateways.values())).journal if day_gateways else (
             runners[0].gw.journal if runners else None)
 
@@ -203,6 +205,10 @@ class Daemon:
                 out.append(self.set_paused(kind == "pause", arg, now))
             elif kind == "sync" and self.broker_sync is not None:
                 self.broker_sync._last = -1e18   # run the Alpaca check on this step
+            elif kind in ("take", "close") and self.desk is not None:
+                msg = self.desk.take(arg, now) if kind == "take" else self.desk.close(arg, now)
+                out.append(f"manual: {msg}")
+                self.notifier.send(f"tradebot manual: {msg}", key=None)
 
     def _build_dashboard(self, now: datetime) -> None:
         closes, prices = {}, {}
@@ -217,6 +223,8 @@ class Daemon:
         snap["paused"] = self.paused()
         snap["warnings"] = list(reversed(self.warnings))
         snap["broker"] = dict(self.broker_sync.state) if self.broker_sync is not None else {"enabled": False}
+        if self.desk is not None:
+            snap["manual"] = self.desk.state(now)
         self._dashboard = snap
 
     def snapshot(self) -> dict:
@@ -320,6 +328,11 @@ class Daemon:
                 out += self.copier.step(now, paused=self.paused())
             except Exception as e:  # Hyperliquid or price trouble never stops the loop
                 self._problem("copy", f"copy trading failed: {e!r}")
+        if self.desk is not None:
+            try:
+                out += self.desk.step(now)
+            except Exception as e:  # manual mode trouble never stops the loop
+                self._problem("manual", f"manual mode failed: {e!r}")
         if self.broker_sync is not None and self.broker_sync.due():
             try:
                 for msg in self.broker_sync.run(now):

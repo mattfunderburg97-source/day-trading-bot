@@ -198,9 +198,14 @@ class WebhookServer:
                     log_fn("dashboard kill rejected: bad secret")
                     return self._send(401, {"error": "unauthorized"})
                 action = "kill" if self.path == "/api/kill" else str(payload.get("action", ""))
-                if action not in ("kill", "pause", "resume", "sync"):
-                    return self._send(400, {"error": "action must be kill, pause, resume or sync"})
-                reason = str(payload.get("reason") or f"dashboard {action}")[:100]
+                if action not in ("kill", "pause", "resume", "sync", "take", "close"):
+                    return self._send(400, {"error": "action must be kill, pause, resume, sync, take or close"})
+                if action in ("take", "close"):   # manual mode: the alert id or trade number
+                    reason = str(payload.get("arg") or "")[:40]
+                    if not re.fullmatch(r"[A-Za-z0-9-]+", reason):
+                        return self._send(400, {"error": "take/close need an alert id or trade number"})
+                else:
+                    reason = str(payload.get("reason") or f"dashboard {action}")[:100]
                 commands.put((action, reason))
                 self._send(202, {"status": f"{action} queued"})
 

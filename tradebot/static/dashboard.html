@@ -170,6 +170,9 @@ details code{font-size:13px}
 .idea li.c-no::before{content:"✗";color:var(--alarm);font-weight:700}.idea li.c-ok::before{content:"✓";color:var(--ok);font-weight:700}
 .idea li.c-ok>span{color:var(--mute)}
 .idea .gate{font-size:13px;margin:0;padding:6px 10px;border-radius:6px;background:var(--warnbg)}
+.idea .row{display:flex;gap:10px;flex-wrap:wrap}
+.idea details summary{cursor:pointer;font-size:14px;color:var(--mute)}
+#manBlocked{font-size:14px;padding:8px 12px;border-radius:8px;background:var(--warnbg);color:var(--ink)}
 /* phones */
 @media(max-width:600px){
   body{font-size:15px}
@@ -213,6 +216,7 @@ details code{font-size:13px}
   <button role="tab" id="t-controls" aria-controls="controls">Controls<kbd>6</kbd></button>
   <button role="tab" id="t-charts" aria-controls="charts">Charts<kbd>7</kbd></button>
   <button role="tab" id="t-spy" aria-controls="spy">SPY trader<kbd>8</kbd></button>
+  <button role="tab" id="t-manual" aria-controls="manual">Manual<kbd>9</kbd></button>
 </div></nav>
 
 <main>
@@ -293,6 +297,26 @@ details code{font-size:13px}
   </details>
 </div></div></section>
 
+<section role="tabpanel" id="manual" aria-labelledby="t-manual" hidden><div class="band"><div class="wrap">
+  <div class="sec" style="margin-top:0"><h2>Manual mode</h2><span class="sub" id="manNote">The bot scouts SPY and QQQ; you decide. Paper money, local simulator.</span></div>
+  <div class="stats" id="manStats"></div>
+  <p class="gate" id="manBlocked" hidden></p>
+  <div class="sec"><h2>Setups right now</h2><span class="sub">Each alert can be taken for 15 minutes. Taking it enters at the current price with the alert's stop and a 2R target.</span></div>
+  <div class="ideas" id="manAlerts"><p class="empty">No alerts yet today.</p></div>
+  <div class="sec"><h2>Your open trades</h2></div>
+  <div class="ideas" id="manOpen"><p class="empty">None open.</p></div>
+  <div class="sec"><h2>Closed today</h2></div>
+  <div id="manClosed"><p class="empty">Nothing closed today.</p></div>
+  <div class="sec"><h2>Scorecard: do your picks beat a coin flip?</h2></div>
+  <div class="stats" id="manCard"></div>
+  <p id="manVerdict" style="font-size:15px"></p>
+  <div id="manBySetup"></div>
+  <details style="margin-top:20px"><summary>How manual mode works</summary>
+  <p>After every 5-minute bar from 9:35 to 15:30 ET the bot checks SPY and QQQ with the A/B/C rules (opening-range breakout, VWAP pullback, level reversal, longs and shorts, candle confirmation). A setup that passes every rule becomes an alert here and on Discord. You decide: <b>Take</b> it, or let it expire. The bot sizes it from your risk per trade, watches the stop and target, and closes everything by 15:55. Limits you can't argue with: done for the day at the daily loss limit, a maximum number of trades, and a 30-minute break after 2 losses in a row.</p>
+  <p>Honest note: the A/B/C rules on their own were about breakeven over 2019-2026. They are a shortlist. The scorecard measures whether <i>your judgement</i> on top of them makes money. Give it at least 30 trades before judging.</p>
+  </details>
+</div></div></section>
+
 <section role="tabpanel" id="accounts" aria-labelledby="t-accounts" hidden><div class="band"><div class="wrap">
   <h2>Accounts and limits</h2>
   <div class="accts" id="accts"></div>
@@ -339,7 +363,7 @@ details code{font-size:13px}
     <div class="card">
       <label class="switch"><input type="checkbox" id="keysOn"> Keyboard shortcuts</label>
       <dl class="keys">
-        <dt><kbd>1</kbd>–<kbd>8</kbd></dt><dd>switch tabs</dd>
+        <dt><kbd>1</kbd>–<kbd>9</kbd></dt><dd>switch tabs</dd>
         <dt><kbd>P</kbd></dt><dd>pause (asks first)</dd>
         <dt><kbd>R</kbd></dt><dd>resume (asks first)</dd>
         <dt><kbd>K</kbd></dt><dd>kill switch (asks first)</dd>
@@ -399,7 +423,7 @@ const isLive = () => S && S.mode === 'live';
 function toast(msg, ms = 3500) { const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', ms); }
 
 // ---------- tabs ----------
-const TABS = ['overview', 'markets', 'accounts', 'trades', 'log', 'controls', 'charts', 'spy'];
+const TABS = ['overview', 'markets', 'accounts', 'trades', 'log', 'controls', 'charts', 'spy', 'manual'];
 function tab(name, focus) {
   if (!TABS.includes(name)) name = 'overview';
   for (const t of TABS) {
@@ -412,6 +436,7 @@ function tab(name, focus) {
   if (name === 'markets') drawMarkets();
   if (name === 'charts') drawTV();
   if (name === 'spy') { renderSpy(); pollSpy(); }
+  if (name === 'manual') renderManual();
 }
 $('tabs').addEventListener('click', e => { const b = e.target.closest('[role=tab]'); if (b) tab(b.id.slice(2)); });
 $('tabs').addEventListener('keydown', e => {
@@ -566,6 +591,7 @@ function render(s) {
   renderLog();
   renderControls();
   if (!$('spy').hidden) { renderSpy(); drawSpy(); }
+  if (!$('manual').hidden) renderManual();
   if (!$('overview').hidden) draw();
   if (!$('markets').hidden) drawMarkets();
 }
@@ -741,13 +767,15 @@ const ACTIONS = {
   resume: { title: 'Resume trading?', text: 'The bot goes back to normal: daily decisions and alerts, within every risk limit.', ok: 'Resume', cls: 'primary' },
   kill:   { title: 'Stop all trading today?', text: 'No new entries on any account for the rest of the day. Open positions are sold at their next price check.', ok: 'Stop trading', cls: 'alarm' },
   sync:   { title: 'Check Alpaca now?', text: 'Reads the Alpaca paper account, positions and market clock. Changes nothing.', ok: 'Check now', cls: 'primary' },
+  take:   { title: 'Take this setup?', text: 'Paper trade at the current price with the alert\'s stop and a 2R target, sized to your risk per trade. Every limit still applies.', ok: 'Take it', cls: 'primary' },
+  close:  { title: 'Close this trade now?', text: 'Sells (or buys back) the whole position at the latest price.', ok: 'Close it', cls: 'alarm' },
 };
 const dlg = $('dlg'); let pending = null;
 const secretStore = { get: () => { try { return sessionStorage.getItem('tb-secret') || ''; } catch { return ''; } }, set: v => { try { v ? sessionStorage.setItem('tb-secret', v) : sessionStorage.removeItem('tb-secret'); } catch {} } };
-function ask(action, via = 'dashboard') {
+function ask(action, via = 'dashboard', arg = null, detail = '') {
   const a = ACTIONS[action]; if (!a) return;
-  pending = { action, via };
-  $('dlgTitle').textContent = a.title; $('dlgText').textContent = a.text;
+  pending = { action, via, arg };
+  $('dlgTitle').textContent = a.title; $('dlgText').textContent = (detail ? detail + ' ' : '') + a.text;
   $('dlgOk').textContent = a.ok; $('dlgOk').className = a.cls;
   const live = isLive(), saved = secretStore.get();
   $('secretBox').hidden = !live || !!saved;
@@ -758,16 +786,16 @@ function ask(action, via = 'dashboard') {
 }
 async function confirmPending() {
   if (!pending) return;
-  const { action, via } = pending;
+  const { action, via, arg } = pending;
   if (!isLive()) { $('dlgMsg').textContent = 'Preview only: nothing was sent.'; say('Preview only. Nothing was sent.'); return; }
   const secret = $('secret').value;
   if (!secret) { $('secretBox').hidden = false; $('dlgMsg').textContent = 'Type your webhook secret first.'; $('secret').focus(); say('Type your webhook secret first.'); return; }
   try {
-    const r = await fetch('/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret, action, reason: `${action} from the ${via}` }) });
+    const r = await fetch('/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret, action, arg, reason: `${action} from the ${via}` }) });
     if (r.status === 202) {
       if ($('remember').checked) secretStore.set(secret);
       pending = null; dlg.close();
-      const m = { pause: 'Pause sent.', resume: 'Resume sent.', kill: 'Kill switch sent.', sync: 'Alpaca check started.' }[action] + ' The bot applies it within one loop.';
+      const m = { pause: 'Pause sent.', resume: 'Resume sent.', kill: 'Kill switch sent.', sync: 'Alpaca check started.', take: 'Take sent: watch your open trades and Discord for the answer.', close: 'Close sent.' }[action] + ' The bot applies it within one loop.';
       toast(m); say(m); for (const ms of [1500, 4000, 7000, 11000]) setTimeout(poll, ms);
     } else if (r.status === 401) { secretStore.set(''); $('secretBox').hidden = false; $('dlgMsg').textContent = 'Wrong secret. Nothing changed.'; say('Wrong secret. Nothing changed.'); }
     else { $('dlgMsg').textContent = `Not accepted (HTTP ${r.status}). Use "tradebot ${action === 'sync' ? 'alpaca-check' : action}" in a terminal.`; }
@@ -793,7 +821,7 @@ document.addEventListener('keydown', e => {
   if (!$('keysOn').checked || e.ctrlKey || e.metaKey || e.altKey || dlg.open) return;
   if (e.target.closest('input,textarea,select')) return;
   const k = e.key.toLowerCase();
-  if (k >= '1' && k <= '8') { tab(TABS[+k - 1], true); }
+  if (k >= '1' && k <= '9') { tab(TABS[+k - 1], true); }
   else if (k === 'p') ask('pause');
   else if (k === 'r') ask('resume');
   else if (k === 'k') ask('kill');
@@ -1050,6 +1078,52 @@ function drawSpy() {
   $('spyChartNote').textContent = `${d.day || ''} · last bar ${etTime(last[0] + 300)} ET · SPY ${last[4].toFixed(2)}${d.error ? ' · ' + d.error : ''}`;
 }
 new ResizeObserver(() => drawSpy()).observe($('spyChart'));
+
+// ---------- manual mode (snapshot.manual; take/close go through the confirm dialog) ----------
+function renderManual() {
+  const m = S && S.manual;
+  if (!m) { $('manNote').textContent = 'Manual mode is off. Add MANUAL_MODE=SPY,QQQ to .env and restart the bot.'; $('manStats').innerHTML = ''; return; }
+  const L = m.limits || {};
+  $('manNote').textContent = `The bot scouts ${m.symbols.join(' and ')}; you decide. Paper money, local simulator.`;
+  $('manStats').innerHTML = [
+    [m.blocked && m.blocked.length ? 'Not taking trades' : 'Ready', 'status'],
+    [`${m.trades_today} / ${L.max_trades}`, 'trades today'],
+    [`<span class="${m.day_pnl > 0 ? 'pos' : m.day_pnl < 0 ? 'neg' : ''}">${money(m.day_pnl, 2)}</span>`, `today (done at −${money(L.loss)})`],
+    [money(L.risk), 'risk per trade'],
+    [esc(L.tilt || ''), 'cool-off rule'],
+  ].map(([b, t]) => `<div><b>${b}</b><span>${t}</span></div>`).join('');
+  $('manBlocked').hidden = !(m.blocked && m.blocked.length);
+  $('manBlocked').textContent = m.blocked && m.blocked.length ? 'Take is blocked right now: ' + m.blocked.join('; ') : '';
+  const now = Date.now();
+  $('manAlerts').innerHTML = m.alerts.length ? m.alerts.map(a => {
+    const left = Math.max(0, Math.round((new Date(a.expires).getTime() - now) / 60000));
+    const badge = a.status === 'taken' ? '<span class="tag taken">Taken</span>' : a.status === 'expired' ? '<span class="tag skip">Expired</span>' : `<span class="tag gate">${left} min left</span>`;
+    const short = a.side === 'SELL';
+    return `<div class="idea" style="cursor:default">
+      <div class="t"><b>${esc(a.symbol)}</b><span class="tag ${short ? 'short' : 'long'}">${short ? 'SHORT' : 'LONG'}</span>${badge}<small style="color:var(--mute)">${esc(a.setup)} · ${new Date(a.ts).toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York'})} ET</small></div>
+      <div class="lv"><span>entry ~${px(a.entry)}</span><span>stop ${px(a.stop)}</span><span>target ${px(a.target)}</span><span>${a.qty} shares</span>${a.candle ? `<span>candle: ${esc(a.candle)}</span>` : ''}</div>
+      <details><summary>Why (${a.checks.length} rules)</summary><ul>${a.checks.map(c => `<li class="${c.ok ? 'c-ok' : 'c-no'}"><span>${esc(c.rule)}</span>${c.detail ? `<small>${esc(c.detail)}</small>` : ''}</li>`).join('')}</ul></details>
+      ${a.status === 'open' ? `<div class="row"><button type="button" class="primary" data-take="${esc(a.id)}" data-desc="${esc(`${a.symbol} ${short ? 'short' : 'long'} (${a.setup}), stop ${a.stop}.`)}">Take it</button></div>` : ''}
+    </div>`;
+  }).join('') : '<p class="empty">No alerts yet today. The bot checks after every 5-minute bar, 9:35 to 15:30 ET.</p>';
+  $('manOpen').innerHTML = m.open.length ? m.open.map(t => `<div class="idea" style="cursor:default">
+      <div class="t"><b>#${t.id} ${esc(t.symbol)}</b><span class="tag ${t.side === 'SELL' ? 'short' : 'long'}">${t.side === 'SELL' ? 'SHORT' : 'LONG'}</span>${t.unrealized != null ? `<span class="${t.unrealized >= 0 ? 'pos' : 'neg'}">${money(t.unrealized, 2)}</span>` : ''}</div>
+      <div class="lv"><span>entry ${px(t.entry)}</span><span>stop ${px(t.stop)}</span><span>target ${px(t.target2)}</span><span>${t.remaining_qty} shares</span>${t.price != null ? `<span>now ${px(t.price)}</span>` : ''}</div>
+      <div class="row"><button type="button" class="alarm" data-close="${t.id}" data-desc="#${t.id} ${esc(t.symbol)}.">Close now</button></div></div>`).join('') : '<p class="empty">None open.</p>';
+  $('manClosed').innerHTML = m.closed_today.length ? `<ul>${m.closed_today.map(t => `<li>#${t.id} ${esc(t.symbol)} ${t.side === 'SELL' ? 'short' : 'long'} (${esc(t.setup)}): ${px(t.entry)} → ${px(t.exit_price)}, <span class="${t.pnl >= 0 ? 'pos' : 'neg'}">${money(t.pnl, 2)}</span></li>`).join('')}</ul>` : '<p class="empty">Nothing closed today.</p>';
+  const c = m.scorecard, w = m.week;
+  $('manCard').innerHTML = [
+    [c.trades, 'trades (all time)'], [c.trades ? Math.round(c.win_rate * 100) + '%' : '–', 'win rate'],
+    [`${money(c.avg_win, 2)} / ${money(c.avg_loss, 2)}`, 'average win / loss'],
+    [`<span class="${c.total >= 0 ? 'pos' : 'neg'}">${money(c.total, 2)}</span>`, 'total P&L'],
+    [`<span class="${w.total >= 0 ? 'pos' : 'neg'}">${money(w.total, 2)}</span>`, `last 7 days (${w.trades} trades)`],
+  ].map(([b, t]) => `<div><b>${b}</b><span>${t}</span></div>`).join('');
+  $('manVerdict').textContent = c.verdict;
+  const bs = Object.entries(c.by_setup || {});
+  $('manBySetup').innerHTML = bs.length ? `<ul>${bs.map(([k, v]) => `<li>${esc(k)}: ${v.trades} trades, <span class="${v.total >= 0 ? 'pos' : 'neg'}">${money(v.total, 2)}</span></li>`).join('')}</ul>` : '';
+}
+$('manAlerts').addEventListener('click', e => { const b = e.target.closest('[data-take]'); if (b) ask('take', 'dashboard', b.dataset.take, b.dataset.desc); });
+$('manOpen').addEventListener('click', e => { const b = e.target.closest('[data-close]'); if (b) ask('close', 'dashboard', b.dataset.close, b.dataset.desc); });
 
 tab(location.hash.slice(1));
 if (embedded) { render(embedded); $('live').innerHTML = '<p class="empty">Live charts show in the running dashboard.</p>'; }
