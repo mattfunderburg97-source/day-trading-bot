@@ -223,3 +223,17 @@ def test_end_of_day_review_replays_alerts_and_counts_real_trades():
     n = len(sent)
     d.step(close + timedelta(minutes=10))
     assert len(sent) == n
+
+
+def test_online_dashboard_can_log_a_real_trade():
+    import hashlib
+    import hmac as _hmac
+    import time as _t
+    from tradebot.cloudsync import verify_command
+    from tradebot.webhook import clean_real_trade
+    trade = {"symbol": "SPY", "side": "BUY", "qty": "5", "entry": "600", "stop": "599", "exit": "601", "setup": "other"}
+    now = int(_t.time() * 1000)
+    payload = json.dumps({"action": "log", "arg": trade, "reason": "log from the dashboard (online)", "ts": now, "nonce": "n1"})
+    sig = _hmac.new(b"s" * 20, payload.encode(), hashlib.sha256).hexdigest()
+    status, body = verify_command({"payload": payload, "sig": sig, "nonce": "n1"}, "s" * 20, now, {})
+    assert status == 202 and clean_real_trade(body["arg"])["qty"] == 5.0
