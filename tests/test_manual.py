@@ -130,3 +130,96 @@ def test_paper_goal_tracker_ignores_real_money(monkeypatch):
     monkeypatch.setattr(dashboard, "goal_settings", lambda: {"profit": 1000, "start": "2020-01-01", "days": 10000})
     g = dashboard.goal_progress(gw.journal, datetime.now(timezone.utc), [], [])
     assert g["closed"] == 0 and g["realized"] == 0
+
+
+# --- game plan, Webull orders, warnings, end-of-day review -------------------------------------
+from test_spyday import _session  # noqa: E402
+from tradebot.manual import replay, webull_order  # noqa: E402
+from tradebot.indicators import ET  # noqa: E402
+
+
+def test_webull_order_text_for_long_and_short():
+    long_ = webull_order("SPY", "BUY", 12, 600.0, 598.0, 604.0)
+    assert "Buy 12 SPY" in long_ and "Sell 12 @ 598.00" in long_ and "604.00" in long_
+    short = webull_order("QQQ", "SELL", 8, 520.0, 522.0, 516.0)
+    assert "margin account" in short and "cash account can't short" in short
+    assert "skip" in webull_order("SPY", "BUY", 0, 600.0, 598.0, 604.0)
+
+
+def test_replay_stop_first_target_and_flatten():
+    day = _session(9, 600.0, lambda i: 600.0)
+    a = {"side": "BUY", "entry": 600.0, "stop": 599.0, "target": 602.0, "ts": day[10].ts.isoformat()}
+    assert replay(a, day, "15:55") == {"outcome": "flat at 15:55", "r": 0.0}
+    up = _session(9, 600.0, lambda i: 600.0 + (0.5 * (i - 12) if i > 12 else 0))
+    assert replay(a, up, "15:55")["outcome"] == "target"
+    down = _session(9, 600.0, lambda i: 600.0 - (0.5 * (i - 12) if i > 12 else 0))
+    assert replay(a, down, "15:55") == {"outcome": "stop", "r": -1.0}
+    wide = list(day)                                  # one bar touches both: count the stop
+    b = wide[14]
+    wide[14] = type(b)(b.ts, 600.0, 603.0, 598.0, 600.0, 1000.0)
+    assert replay(a, wide, "15:55")["outcome"] == "stop"
+    short = dict(a, side="SELL", stop=601.0, target=598.0)
+    assert replay(short, down, "15:55")["outcome"] == "target"
+
+
+class FakeNews:
+    def __init__(self, titles):
+        from tradebot.news import Headline
+        from datetime import datetime as _d, timezone as _tz
+        self.items = [Headline(_d(2026, 12, 9, 12, tzinfo=_tz.utc), "Reuters", t) for t in titles]
+
+    def headlines(self, *a, **k):
+        return self.items
+
+
+def test_morning_plan_once_with_levels_and_big_news_warning():
+    hist = _session(7, 600.0, lambda i: 600.0 + 0.05 * i) + _session(8, 604.0, lambda i: 604.0 - 0.02 * i)
+    d, gw, sent = desk_with({"SPY": lambda: hist, "QQQ": lambda: hist})
+    d._news = FakeNews(["Fed meeting today: Powell to speak", "Stocks drift"])
+    from datetime import datetime as _d
+    now = _d(2026, 12, 9, 9, 16, tzinfo=ET)            # Wednesday 9:16 ET
+    out = d.step(now)
+    assert "manual: morning game plan sent" in out
+    plan = d.state(now)["plan"]
+    assert plan["levels"]["SPY"]["y_close"] == round(hist[-1].close, 2) and plan["big_news"]
+    assert any("Game plan" in m and "SPY: yesterday H" in m and "Big-news day" in m for m in sent)
+    assert any("Big-news day" in w for w in d.state(now)["warnings"])
+    n = len(sent)
+    d.step(now + timedelta(minutes=5))
+    assert len(sent) == n                              # once a day
+
+
+def test_choppy_day_warning():
+    prior = [_session(dd, 600.0, lambda i: 600.0 + 0.1 * i) for dd in (3, 4, 7, 8)]   # ~$8 days
+    chop = _session(9, 600.0, lambda i: 600.0 + (0.4 if i % 2 else -0.4))            # flips across VWAP
+    bars = [b for s_ in prior for b in s_] + chop[:14]
+    d, gw, sent = desk_with({"SPY": lambda: bars, "QQQ": lambda: []})
+    now = chop[13].ts + timedelta(minutes=6)
+    assert d._chop_check("SPY", bars, now) == ["manual: choppy-day warning for SPY"]
+    assert any("SPY is choppy" in m for m in sent)
+    assert d._chop_check("SPY", bars, now + timedelta(minutes=5)) == []           # once a day
+    trend = [b for s_ in prior for b in s_] + _session(9, 600.0, lambda i: 600.0 + 0.3 * i)[:14]
+    d2, _, _ = desk_with({"SPY": lambda: trend, "QQQ": lambda: []})
+    assert d2._chop_check("SPY", trend, now) == []
+
+
+def test_end_of_day_review_replays_alerts_and_counts_real_trades():
+    bars = downtrend_with_pullback()
+    upto = bars[:100]
+    d, gw, sent = desk_with({"SPY": lambda: upto, "QQQ": lambda: []})
+    now = upto[-1].ts + timedelta(minutes=5, seconds=20)
+    d.step(now)
+    assert d.state(now)["alerts"][0]["order"].startswith("Webull: SHORT")
+    d.bars_fn = lambda s, n: bars if s == "SPY" else []
+    d._bars_today.clear()
+    d.log_real({"symbol": "SPY", "side": "BUY", "qty": 5, "entry": 600, "stop": 599, "exit": 599.5,
+                "setup": "other", "followed": False, "mistake": "chased"}, now)
+    close = bars[-1].ts.astimezone(ET).replace(hour=16, minute=16)
+    out = d.step(close)
+    assert "manual: end-of-day review sent" in out, out
+    rv = d.state(close)["review"]
+    assert rv["alerts"] and rv["alerts"][0]["outcome"] and rv["real"] == {"trades": 1, "pnl": -2.5, "broke_rules": 1}
+    assert any("End-of-day review" in m and "broke your rules" in m for m in sent)
+    n = len(sent)
+    d.step(close + timedelta(minutes=10))
+    assert len(sent) == n

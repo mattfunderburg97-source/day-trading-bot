@@ -177,6 +177,11 @@ details code{font-size:13px}
 .realform input,.realform select{font:inherit;font-size:15px;padding:7px 9px;border-radius:6px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
 .realform .wide{grid-column:1/-1}.realform .chk{flex-direction:row;align-items:center;gap:8px}
 .realform .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.warnbox{font-size:14px;padding:8px 12px;border-radius:8px;background:var(--warnbg);color:var(--ink);margin:6px 0}
+.order{font-size:14px;padding:6px 10px;border-radius:6px;background:var(--panel);border:1px dashed var(--line);margin:4px 0}
+.plan{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
+.plan>div{border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+.plan dl{display:grid;grid-template-columns:max-content 1fr;gap:2px 12px;margin:6px 0 0;font-size:14px}.plan dt{color:var(--mute)}
 #manBlocked{font-size:14px;padding:8px 12px;border-radius:8px;background:var(--warnbg);color:var(--ink)}
 /* phones */
 @media(max-width:600px){
@@ -306,12 +311,17 @@ details code{font-size:13px}
   <div class="sec" style="margin-top:0"><h2>Manual mode</h2><span class="sub" id="manNote">The bot scouts SPY and QQQ; you decide. Paper money, local simulator.</span></div>
   <div class="stats" id="manStats"></div>
   <p class="gate" id="manBlocked" hidden></p>
+  <div id="manWarn"></div>
+  <div class="sec"><h2>Today's game plan</h2><span class="sub">Sent to Discord at 9:15 ET</span></div>
+  <div id="manPlan"><p class="empty">The game plan arrives at 9:15 ET on trading days.</p></div>
   <div class="sec"><h2>Setups right now</h2><span class="sub">Each alert can be taken for 15 minutes. Taking it enters at the current price with the alert's stop and a 2R target.</span></div>
   <div class="ideas" id="manAlerts"><p class="empty">No alerts yet today.</p></div>
   <div class="sec"><h2>Your open trades</h2></div>
   <div class="ideas" id="manOpen"><p class="empty">None open.</p></div>
   <div class="sec"><h2>Closed today</h2></div>
   <div id="manClosed"><p class="empty">Nothing closed today.</p></div>
+  <div class="sec"><h2>End-of-day review</h2><span class="sub">15 minutes after the close: every alert replayed, next to what you traded</span></div>
+  <div id="manReview"><p class="empty">The first review arrives after today's close.</p></div>
   <div class="sec"><h2>Scorecard: do your picks beat a coin flip?</h2></div>
   <div class="stats" id="manCard"></div>
   <p id="manVerdict" style="font-size:15px"></p>
@@ -1127,6 +1137,8 @@ function renderManual() {
     return `<div class="idea" style="cursor:default">
       <div class="t"><b>${esc(a.symbol)}</b><span class="tag ${short ? 'short' : 'long'}">${short ? 'SHORT' : 'LONG'}</span>${badge}<small style="color:var(--mute)">${esc(a.setup)} · ${new Date(a.ts).toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York'})} ET</small></div>
       <div class="lv"><span>entry ~${px(a.entry)}</span><span>stop ${px(a.stop)}</span><span>target ${px(a.target)}</span><span>${a.qty} shares</span>${a.candle ? `<span>candle: ${esc(a.candle)}</span>` : ''}</div>
+      ${a.order ? `<p class="order">${esc(a.order)}</p>` : ''}
+      ${(a.warnings || []).map(w => `<p class="warnbox">⚠️ ${esc(w)}</p>`).join('')}
       <details><summary>Why (${a.checks.length} rules)</summary><ul>${a.checks.map(c => `<li class="${c.ok ? 'c-ok' : 'c-no'}"><span>${esc(c.rule)}</span>${c.detail ? `<small>${esc(c.detail)}</small>` : ''}</li>`).join('')}</ul></details>
       <div class="row">${a.status === 'open' ? `<button type="button" class="primary" data-take="${esc(a.id)}" data-desc="${esc(`${a.symbol} ${short ? 'short' : 'long'} (${a.setup}), stop ${a.stop}.`)}">Take it (paper)</button>` : ''}<button type="button" data-copy="${esc(JSON.stringify({symbol: a.symbol, side: a.side, qty: a.qty, entry: a.entry, stop: a.stop, setup: a.setup}))}">I traded this for real</button></div>
     </div>`;
@@ -1145,6 +1157,21 @@ function renderManual() {
   ].map(([b, t]) => `<div><b>${b}</b><span>${t}</span></div>`).join('');
   $('manVerdict').textContent = c.verdict;
   renderReal(m);
+  $('manWarn').innerHTML = (m.warnings || []).map(w => `<p class="warnbox">⚠️ ${esc(w)}</p>`).join('');
+  const P = m.plan;
+  $('manPlan').innerHTML = P ? `<div class="plan">${Object.entries(P.levels || {}).map(([sym, L]) => `<div><b>${esc(sym)}</b>
+      <dl><dt>Yesterday</dt><dd>H ${px(L.y_high)} · L ${px(L.y_low)} · C ${px(L.y_close)}</dd>
+      <dt>5-day range</dt><dd>${px(L.low_5d)} – ${px(L.high_5d)}</dd>
+      <dt>Normal day</dt><dd>moves about ${money(L.avg_range, 2)}</dd>
+      <dt>Trend</dt><dd>${esc(L.trend)}</dd></dl></div>`).join('')}</div>
+      ${(P.big_news || []).length ? `<ul>${P.big_news.map(h => `<li>${esc(h)}</li>`).join('')}</ul>` : ''}`
+    : '<p class="empty">The game plan arrives at 9:15 ET on trading days.</p>';
+  const R = m.review;
+  $('manReview').innerHTML = R ? `<p style="color:var(--mute);font-size:14px">${new Date(R.ts).toLocaleString('en-US', {weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York'})} ET</p>
+      ${R.alerts.length ? `<ul>${R.alerts.map(a => `<li>${esc(a.id)} ${esc(a.symbol)} ${a.side === 'SELL' ? 'short' : 'long'} (${esc(a.setup)}): ${esc(a.outcome)}, <span class="${a.r >= 0 ? 'pos' : 'neg'}">${a.r >= 0 ? '+' : ''}${a.r.toFixed(2)}R</span></li>`).join('')}</ul>
+      <p>All alerts together: <b class="${R.all_alerts_r >= 0 ? 'pos' : 'neg'}">${R.all_alerts_r >= 0 ? '+' : ''}${R.all_alerts_r.toFixed(2)}R (${money(R.all_alerts_dollars, 2)})</b></p>` : '<p>No alerts that day.</p>'}
+      <p>Paper: ${R.paper.trades} trades, ${money(R.paper.pnl, 2)} · Real: ${R.real.trades} trades, ${money(R.real.pnl, 2)}${R.real.broke_rules ? ` · <b>${R.real.broke_rules} broke your rules</b>` : ''}</p>`
+    : '<p class="empty">The first review arrives after today\'s close.</p>';
   const bs = Object.entries(c.by_setup || {});
   $('manBySetup').innerHTML = bs.length ? `<ul>${bs.map(([k, v]) => `<li>${esc(k)}: ${v.trades} trades, <span class="${v.total >= 0 ? 'pos' : 'neg'}">${money(v.total, 2)}</span></li>`).join('')}</ul>` : '';
 }
