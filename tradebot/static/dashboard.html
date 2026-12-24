@@ -582,6 +582,10 @@ function render(s) {
 
   // markets
   $('mktTitle').textContent = s.sleeves.length && s.sleeves.every(x => !x.qty) ? 'Markets: all in cash, every trend is down' : 'Markets';
+  if (!s.sleeves.length) {   // trend strategy off (TRADEBOT_TREND=off): say so instead of a blank tab
+    $('mkts').innerHTML = '<p class="empty">The trend strategy is switched off, so there are no markets to show here. '
+      + 'SPY is on the <a href="#spy" onclick="tab(\'spy\');return false">SPY trader</a> tab, and SPY/QQQ alerts are on the <a href="#manual" onclick="tab(\'manual\');return false">Manual</a> tab.</p>';
+  } else
   $('mkts').innerHTML = s.sleeves.map((x, i) => {
     const st = stateOf(x), gap = x.sma100 ? x.price / x.sma100 - 1 : null, w = Math.round((x.target ?? 0) * 100);
     const ld = x.last_decision;
@@ -819,6 +823,22 @@ function ask(action, via = 'dashboard', arg = null, detail = '') {
   if (!dlg.open) dlg.showModal();
   if (!$('secretBox').hidden) $('secret').focus(); else $('dlgOk').focus();
 }
+// Online copy (Netlify): sign {action, arg, reason, ts, nonce} with HMAC-SHA256(webhook secret), queue it,
+// then wait for the PC to run it and report the result (202 done, 401 wrong secret, ...).
+async function cloudSend(secret, body) {
+  const nonce = crypto.randomUUID();
+  const payload = JSON.stringify({ ...body, ts: Date.now(), nonce });
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = [...new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(payload)))].map(b => b.toString(16).padStart(2, '0')).join('');
+  const r = await fetch('/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ payload, sig }) });
+  if (r.status !== 202) return r.status;
+  for (let i = 0; i < 30; i++) {
+    await new Promise(ok => setTimeout(ok, 2000));
+    try { const q = await fetch(`/api/result?nonce=${nonce}`, { cache: 'no-store' }); if (q.ok) { const j = await q.json(); if (j.status != null) return j.status; } } catch {}
+  }
+  return 'timeout';
+}
 async function confirmPending() {
   if (!pending) return;
   const { action, via, arg } = pending;
@@ -826,14 +846,22 @@ async function confirmPending() {
   const secret = $('secret').value;
   if (!secret) { $('secretBox').hidden = false; $('dlgMsg').textContent = 'Type your webhook secret first.'; $('secret').focus(); say('Type your webhook secret first.'); return; }
   try {
-    const r = await fetch('/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret, action, arg, reason: `${action} from the ${via}` }) });
-    if (r.status === 202) {
+    let status;
+    if (window.TB_CLOUD) {   // online copy: sign it here; the secret never leaves this device
+      $('dlgMsg').textContent = 'Sent. Waiting for your PC to confirm (up to a minute)…';
+      status = await cloudSend(secret, { action, arg, reason: `${action} from the ${via} (online)` });
+    } else {
+      const r = await fetch('/api/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret, action, arg, reason: `${action} from the ${via}` }) });
+      status = r.status;
+    }
+    if (status === 'timeout') { $('dlgMsg').textContent = 'Your PC did not answer within a minute. Is it on? The command is dropped after 15 minutes if it never picks it up.'; return; }
+    if (status === 202) {
       if ($('remember').checked) secretStore.set(secret);
       pending = null; dlg.close();
       const m = { pause: 'Pause sent.', resume: 'Resume sent.', kill: 'Kill switch sent.', sync: 'Alpaca check started.', take: 'Take sent: watch your open trades and Discord for the answer.', close: 'Close sent.', log: 'Real trade sent to the diary.' }[action] + ' The bot applies it within one loop.';
       toast(m); say(m); for (const ms of [1500, 4000, 7000, 11000]) setTimeout(poll, ms);
-    } else if (r.status === 401) { secretStore.set(''); $('secretBox').hidden = false; $('dlgMsg').textContent = 'Wrong secret. Nothing changed.'; say('Wrong secret. Nothing changed.'); }
-    else { $('dlgMsg').textContent = `Not accepted (HTTP ${r.status}). Use "tradebot ${action === 'sync' ? 'alpaca-check' : action}" in a terminal.`; }
+    } else if (status === 401) { secretStore.set(''); $('secretBox').hidden = false; $('dlgMsg').textContent = 'Wrong secret. Nothing changed.'; say('Wrong secret. Nothing changed.'); }
+    else { $('dlgMsg').textContent = `Not accepted (HTTP ${status}). Use "tradebot ${action === 'sync' ? 'alpaca-check' : action}" in a terminal.`; }
   } catch (e) { $('dlgMsg').textContent = 'Could not reach the bot. Is "tradebot daemon" running?'; }
 }
 $('dlgOk').addEventListener('click', confirmPending);

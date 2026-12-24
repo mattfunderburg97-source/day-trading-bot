@@ -188,6 +188,9 @@ def build_children() -> list[Child]:
     # TradingView alerts can reach the bot (new address -> Discord + tunnel_url.txt).
     if os.environ.get("TRADEBOT_TUNNEL", "").strip().lower() == "quick":
         children.append(Child("tunnel", ["tunnel"], ROOT / "tunnel.log"))
+    # CLOUD_URL: mirror the dashboard to the password-protected online copy (cloud/README.md).
+    if os.environ.get("CLOUD_URL", "").strip():
+        children.append(Child("cloudsync", ["cloud-sync"], ROOT / "cloudsync.log"))
     for spec in autopilot_specs(os.environ.get("TRADEBOT_AUTOPILOTS", "")):
         children.append(Child(f"autopilot-{spec[0]}", ["run", *spec, "--auto"],
                               ROOT / f"autopilot-{spec[0]}.log"))

@@ -62,6 +62,7 @@ def test_supervisor_adds_tunnel_only_when_asked(monkeypatch):
     monkeypatch.setattr(rf, "ROOT", Path("nonexistent-root"))   # no .env read
     monkeypatch.setenv("TRADEBOT_AUTOPILOTS", "")
     monkeypatch.setenv("TRADEBOT_TUNNEL", "")
+    monkeypatch.delenv("CLOUD_URL", raising=False)
     assert [c.name for c in rf.build_children()] == ["daemon"]
     monkeypatch.setenv("TRADEBOT_TUNNEL", "quick")
     assert [c.name for c in rf.build_children()] == ["daemon", "tunnel"]

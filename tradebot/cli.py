@@ -559,6 +559,36 @@ def cmd_tunnel(a) -> int:
     return run(port, notify=(lambda text: n.send(text, key=None, wait=True)) if n.enabled else None)
 
 
+def cmd_cloud_setup(a) -> int:
+    """Keys for the online dashboard: adds what's missing to .env, writes the hash for the Netlify site."""
+    from pathlib import Path
+
+    from .cloudsync import setup
+    root = Path(__file__).resolve().parent.parent
+    added = setup(root / ".env", a.url, root / "cloud" / "shared" / "push_hash.mjs")
+    print(f"added to .env: {', '.join(added) or 'nothing (already set)'}; wrote cloud/shared/push_hash.mjs")
+    print("Your dashboard password is CLOUD_VIEW_PASSWORD in .env; `tradebot cloud-password` copies it.")
+    return 0
+
+
+def cmd_cloud_password(a) -> int:
+    """Copy the online dashboard password to the clipboard without showing it."""
+    import subprocess
+    pw = os.environ.get("CLOUD_VIEW_PASSWORD", "").strip()
+    if not pw:
+        print("no CLOUD_VIEW_PASSWORD in .env; run `tradebot cloud-setup` first")
+        return 2
+    subprocess.run(["clip"], input=pw.encode("utf-16-le"), check=True)
+    print("Dashboard password copied to the clipboard. Paste it on the sign-in page.")
+    return 0
+
+
+def cmd_cloud_sync(a) -> int:
+    from .cloudsync import from_env
+    from_env().run_forever()
+    return 0
+
+
 def cmd_daemon(a) -> int:
     import queue
     import signal as _signal
@@ -799,6 +829,13 @@ def build_parser() -> argparse.ArgumentParser:
     tn = sub.add_parser("tunnel", help="Cloudflare quick tunnel to the webhook-only port (TradingView alerts)")
     tn.add_argument("--port", type=int, default=0, help="local port (default: WEBHOOK_PUBLIC_PORT)")
     tn.set_defaults(fn=cmd_tunnel)
+    cs = sub.add_parser("cloud-setup", help="keys for the online dashboard on Netlify (adds them to .env)")
+    cs.add_argument("--url", default="https://tradebot-dash.netlify.app")
+    cs.set_defaults(fn=cmd_cloud_setup)
+    sub.add_parser("cloud-password", help="copy the online dashboard password to the clipboard").set_defaults(
+        fn=cmd_cloud_password)
+    sub.add_parser("cloud-sync", help="mirror the dashboard to CLOUD_URL and run its button presses").set_defaults(
+        fn=cmd_cloud_sync)
 
     dm = sub.add_parser("daemon", help="24/7 loop: trend sleeves + TradingView webhook + alerts (paper)")
     dm.add_argument("--interval", type=float, default=30.0)

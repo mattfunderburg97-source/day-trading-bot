@@ -1,0 +1,9 @@
+# Online copy of the tradebot dashboard (tradebot-dash.netlify.app).
+# Deploy from THIS folder only (never the bot folder, which holds .env).
+[build]
+  publish = "public"
+  command = "echo nothing to build"
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"

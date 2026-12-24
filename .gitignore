@@ -18,3 +18,5 @@ autopilot-*.log.1
 journal.db.old-*
 tunnel.log
 tunnel.log.1
+cloudsync.log
+cloudsync.log.1

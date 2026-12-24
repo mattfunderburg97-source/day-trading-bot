@@ -1,0 +1,9 @@
+{
+  "name": "tradebot-dash",
+  "private": true,
+  "type": "module",
+  "description": "Password-protected online copy of the tradebot dashboard. The PC pushes snapshots; button presses go back to the PC.",
+  "dependencies": {
+    "@netlify/blobs": ">=8.0.0"
+  }
+}
