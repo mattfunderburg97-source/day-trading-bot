@@ -9,7 +9,7 @@ Execution model (conservative):
 - enter at the signal bar's close plus 1 cent slippage; exits pay 1 cent too
 - stop and target touched in the same bar -> the stop wins
 - time stop: out at the close of the first bar at/after N minutes in the trade
-- everything flat by the 15:55 ET bar's close; one position at a time
+- everything flat at 15:55 ET (12:55 on 1pm-close days); one position at a time
 - daily rules: at most `max_trades` trades, stop for the day at +day_goal_r / -day_loss_r
 Results are in R (multiples of the risk per trade); $ = R x risk_dollars.
 """
@@ -21,7 +21,9 @@ import json
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from functools import lru_cache
 
+from ..market_hours import shift_for_early_close
 from ..models import Bar
 from ..setups.spy_day import LONG, DayIdea, DayParams, build_context, et_date, scan, to_et_hm
 
@@ -35,7 +37,12 @@ def load(path: str) -> list[Bar]:
 
 
 def session_only(bars: list[Bar]) -> list[Bar]:
-    return [b for b in bars if "09:30" <= to_et_hm(b.ts) < "16:00"]
+    """Regular-session bars only. SIP data has after-hours bars past 1pm on early-close days: drop them."""
+    return [b for b in bars if "09:30" <= to_et_hm(b.ts) < _session_end(et_date(b.ts), "16:00")]
+
+
+# "HH:MM" for that day, 3 hours earlier on 1pm closes, like the live risk gate
+_session_end = lru_cache(maxsize=None)(lambda day, hm: shift_for_early_close(hm, day))
 
 
 def daily_from(bars: list[Bar]) -> list[tuple]:
@@ -99,7 +106,8 @@ def simulate(bars: list[Bar], ideas: dict[int, list[DayIdea]], ex: Exits) -> lis
             continue
         b = bars[i]
         d = et_date(b.ts)
-        if day_n[d] >= ex.max_trades or day_r[d] >= ex.day_goal_r or day_r[d] <= -ex.day_loss_r:
+        if day_n[d] >= ex.max_trades or day_r[d] >= ex.day_goal_r or day_r[d] <= -ex.day_loss_r \
+                or to_et_hm(b.ts) >= _session_end(d, "15:30"):
             i += 1
             continue
         idea = ideas[i][0]
@@ -127,7 +135,7 @@ def simulate(bars: list[Bar], ideas: dict[int, list[DayIdea]], ex: Exits) -> lis
             if ex.time_stop_min is not None and mins >= ex.time_stop_min:
                 why, px = "time", x.close
                 break
-            if to_et_hm(x.ts) >= "15:50":
+            if to_et_hm(x.ts) >= _session_end(d, "15:50"):
                 why, px = "eod", x.close
                 break
             j += 1

@@ -5,7 +5,7 @@
 Uses the paper keys in .env (read-only market-data calls). Tries the full-market SIP feed first
 (free plans may read SIP history older than 15 minutes) and falls back to IEX. Writes a gzipped
 JSON list of [epoch_utc_bar_open, open, high, low, close, volume], regular session only,
-split/dividend adjusted. Prints only counts, never keys.
+split/dividend adjusted unless --adjustment raw. Prints only counts, never keys.
 """
 from __future__ import annotations
 
@@ -20,8 +20,9 @@ from ..config import load_dotenv
 from ..indicators import to_et_hm
 
 
-def fetch(client: AlpacaClient, symbol: str, start: str, end: str | None, minutes: int, feed: str) -> list[list]:
-    params = {"timeframe": f"{minutes}Min", "start": start, "adjustment": "all", "feed": feed, "limit": 10000}
+def fetch(client: AlpacaClient, symbol: str, start: str, end: str | None, minutes: int, feed: str,
+          adjustment: str = "all") -> list[list]:
+    params = {"timeframe": f"{minutes}Min", "start": start, "adjustment": adjustment, "feed": feed, "limit": 10000}
     if end:
         params["end"] = end
     rows, token, pages = [], None, 0
@@ -48,6 +49,7 @@ def main(argv=None) -> None:
     ap.add_argument("--start", default="2019-01-01")
     ap.add_argument("--end")
     ap.add_argument("--minutes", type=int, default=5)
+    ap.add_argument("--adjustment", choices=["all", "split", "raw"], default="all")
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     load_dotenv()
@@ -55,7 +57,7 @@ def main(argv=None) -> None:
     rows = None
     for feed in ("sip", "iex"):
         try:
-            rows = fetch(client, a.symbol, a.start, a.end, a.minutes, feed)
+            rows = fetch(client, a.symbol, a.start, a.end, a.minutes, feed, a.adjustment)
             print(f"feed {feed}: {len(rows)} bars")
             break
         except RuntimeError as e:

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+import urllib.error
 import urllib.request
 
 
@@ -50,8 +51,10 @@ class Notifier:
         def _go():
             try:
                 self._send(text)
-            except Exception:
-                pass   # an alert failing must never affect trading
+            except Exception as e:   # an alert failing must never affect trading, but say so in the log
+                why = f"HTTP {e.code}" if isinstance(e, urllib.error.HTTPError) else type(e).__name__
+                first = (text.splitlines() or [""])[0][:80]   # never the URL: it is a secret
+                print(f"alert NOT delivered ({why}): {first}", flush=True)
 
         t = threading.Thread(target=_go, daemon=True)
         t.start()

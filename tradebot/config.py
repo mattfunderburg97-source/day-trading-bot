@@ -108,7 +108,7 @@ class RiskConfig:
     @classmethod
     def manual(cls, **overrides) -> "RiskConfig":
         """Manual mode (paper, local simulator): the bot finds SPY/QQQ setups and alerts; Matthew
-        takes or skips each one. Guardrails a human needs most: $100 risk a trade, done for the day
+        takes or skips each one. Guardrails a human needs most: $25 risk a trade, done for the day
         at -$200, 3 trades a day, and a 30-minute break after 2 losses in a row."""
         base = dict(
             profile="manual",
